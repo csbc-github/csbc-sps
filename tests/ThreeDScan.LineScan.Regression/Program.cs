@@ -15,10 +15,16 @@ internal static class Program
     internal static readonly string Fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
     internal static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
 
-    static async Task<int> Main()
+    static async Task<int> Main(string[] args)
     {
         try
         {
+            if (args is ["--start-contract"])
+            {
+                await HttpChecks.RunAsync(startContractOnly: true);
+                Console.WriteLine($"PASS {Checks} isolated line-start and compatibility checks");
+                return 0;
+            }
             ProtocolChecks();
             RawAveragingChecks.Run();
             RawRecordingChecks.Run();

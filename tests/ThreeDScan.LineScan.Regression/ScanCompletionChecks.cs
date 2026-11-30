@@ -49,7 +49,7 @@ internal static class ScanCompletionChecks
         var document = new TaskDocument
         {
             TaskId = taskId, Kind = "Line", ScannerId = "regression", Status = "Processing",
-            Phase = "LineAcquiring", TraceId = "completion-trace", RollerSpeed = 100
+            Phase = "LineAcquiring", TraceId = "completion-trace"
         };
         int stopped = 0, measured = 0, released = 0;
         int directNotifications = 0;

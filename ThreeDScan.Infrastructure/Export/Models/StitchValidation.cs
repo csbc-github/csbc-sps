@@ -127,5 +127,5 @@ public sealed class StitchValidation
     public double RightEndWingSupportFraction { get; init; } = 1;
 
     /// <summary>驗證點只依訓練平面分類，不能以端面雜點代替翼板外緣。</summary>
-    public string WingSupportRule => "Corresponding left/right training wing selected by local transverse side: orthogonal distance <= max(MinimumPlaneToleranceMm, 3*wing RMS); no refitting on held-out points. At least 70% held-out support and each end's own interior-width check are required. Excluded profile noise remains in the retained measured point cloud.";
+    public string WingSupportRule => "Corresponding left/right wing selected by local transverse side: orthogonal distance <= max(MinimumPlaneToleranceMm, 3*wing RMS). End support uses separate planes learned only from the profile-training band (default 12-24 mm), when both corresponding coarse faces have >=100 training points and pass the unchanged plane RMS gate; otherwise the far training planes remain in use. The far training planes still define the rigid frame and independent interior-width reference. All final far/near/profile fitting input indices are disjoint from held-out validation; no held-out refitting or window/threshold selection. At least 70% held-out support remains required. Excluded profile noise remains in the retained measured point cloud.";
 }

@@ -4,6 +4,8 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="Fixtures/holdout-overlap/*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Fixtures/angle-end-support/*" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../ThreeDScan.Domain/Models/*.cs" Link="Domain/%(Filename)%(Extension)" />
     <Compile Include="../../ThreeDScan.Infrastructure/Export/Models/*.cs" Link="Export/Models/%(Filename)%(Extension)" />
     <Compile Include="../../ThreeDScan.Infrastructure/Export/ButtStitcher.cs" Link="Export/ButtStitcher.cs" />

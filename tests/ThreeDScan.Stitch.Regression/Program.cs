@@ -32,6 +32,8 @@ if (!onlyReal)
 {
     SparseEdgeChecks.Run(Check, (points, indices, bin) => StitchMath.EdgeProfile(points, indices, bin, 0));
     EndCutChecks.Run(Check);
+    PlaneRankingChecks.Run(Check);
+    RecordedHoldoutChecks.Run(Check);
     Check("start-mode-default-and-explicit-compatibility", CheckRequestDefaults);
     Check("legacy-Y-zero-poses-end-to-end", () => Pair("legacy-y", new(0, 0, 0), new(0, 0, 0), 0));
     Check("nearly-scanner-X-end-to-end", () => Pair("near-x", new(89, 0, 0), new(89, 0, 0), 0));

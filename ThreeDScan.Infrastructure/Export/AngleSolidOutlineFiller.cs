@@ -5,12 +5,21 @@ namespace ThreeDScan.Infrastructure.Export;
 /// <summary>在各模型實體原有外框內補齊鋸齒缺格，保留封閉內孔及分離的主要實體。</summary>
 public static class AngleSolidOutlineFiller
 {
-    private const double MaximumExcludedVolumeFraction = .001;
+    private const double MaximumExcludedNarrowVolumeFraction = .001;
+    private const double MaximumExcludedCompactVolumeFraction = .0005;
     private const double MaximumIslandCrossMm = 5;
     private const double MaximumIslandAlongMm = 20;
+    private const double MaximumCompactIslandSpanMm = 10;
+    private const double MinimumCompactMainVolumeFraction = .99;
+    private const double MaximumMergedEdgeFragmentVolumeFraction = .001;
 
     /// <summary>回傳另建的補平模型；來源模型、量測點雲及已保存量測均不修改。</summary>
-    public static SolidModel Fill(SolidModel source, double minimumNotchDepthMm = 10, CancellationToken cancellationToken = default)
+    public static SolidModel Fill(SolidModel source, double minimumNotchDepthMm = 10, CancellationToken cancellationToken = default) =>
+        Fill(source, minimumNotchDepthMm, mergeCoveredEdgeFragments: false, cancellationToken);
+
+    /// <summary>零間隙名義對接可保留由既有深缺口修補接回的微小翼緣片。</summary>
+    public static SolidModel Fill(SolidModel source, double minimumNotchDepthMm, bool mergeCoveredEdgeFragments,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!double.IsFinite(minimumNotchDepthMm) || minimumNotchDepthMm < 0)
@@ -23,23 +32,63 @@ public static class AngleSolidOutlineFiller
         double cell = source.Options.CellMm;
         var bodies = source.Triangles.GroupBy(t => t.Solid)
             .Select(g => ReadBody(source, g.Key, g.ToArray(), cancellationToken)).ToArray();
-        var islands = bodies.Where(candidate => candidate.Holes == 0
-            && (candidate.C1 - candidate.C0) * cell <= MaximumIslandCrossMm + 1e-7
-            && (candidate.R1 - candidate.R0) * cell <= MaximumIslandAlongMm + 1e-7
-            && bodies.Any(main => main != candidate && main.FrameIndex == candidate.FrameIndex
-                && main.Volume > candidate.Volume
-                && candidate.R0 >= main.R0 - 1 && candidate.R1 <= main.R1 + 1
-                && new[] { Math.Abs(candidate.C0 - main.C0), Math.Abs(candidate.C1 - main.C0),
-                    Math.Abs(candidate.C0 - main.C1), Math.Abs(candidate.C1 - main.C1) }.Min() * cell <= MaximumIslandCrossMm + 1e-7))
-            .ToArray();
-        double excludedVolume = islands.Sum(b => b.Volume);
-        if (excludedVolume > before.VolumeMm3 * MaximumExcludedVolumeFraction)
-        {
-            islands = [];
-            excludedVolume = 0;
-        }
+        int originalOccupiedCells = bodies.Sum(body => body.Cells.Count);
+        bool IsNarrow(Body candidate) =>
+            (candidate.C1 - candidate.C0) * cell <= MaximumIslandCrossMm + 1e-7
+            && (candidate.R1 - candidate.R0) * cell <= MaximumIslandAlongMm + 1e-7;
+        bool IsAtOuterEdge(Body candidate, Body main) =>
+            main != candidate && main.FrameIndex == candidate.FrameIndex && main.Volume > candidate.Volume
+            && candidate.R0 >= main.R0 - 1 && candidate.R1 <= main.R1 + 1
+            && new[] { Math.Abs(candidate.C0 - main.C0), Math.Abs(candidate.C1 - main.C0),
+                Math.Abs(candidate.C0 - main.C1), Math.Abs(candidate.C1 - main.C1) }.Min() * cell <= MaximumIslandCrossMm + 1e-7;
+
+        var narrowIslands = bodies.Where(candidate => candidate.Holes == 0 && IsNarrow(candidate)
+            && bodies.Any(main => IsAtOuterEdge(candidate, main))).ToArray();
+        if (narrowIslands.Sum(b => b.Volume) > before.VolumeMm3 * MaximumExcludedNarrowVolumeFraction)
+            narrowIslands = [];
+
+        // A sparse, short corner fragment can be wider than a narrow edge strip.
+        // Give these fragments a separate, smaller budget; dense small parts,
+        // internal islands, and fragments beside another major body stay intact.
+        var compactIslands = bodies.Where(candidate => candidate.Holes == 0 && !IsNarrow(candidate)
+            && (candidate.C1 - candidate.C0) * cell <= MaximumCompactIslandSpanMm + 1e-7
+            && (candidate.R1 - candidate.R0) * cell <= MaximumCompactIslandSpanMm + 1e-7
+            // Require a mostly empty compact envelope, independently of its
+            // aspect ratio. Half-full and dense parts remain protected.
+            && 2L * candidate.Cells.Count < (long)(candidate.C1 - candidate.C0) * (candidate.R1 - candidate.R0)
+            && bodies.Any(main => main.Volume >= before.VolumeMm3 * MinimumCompactMainVolumeFraction
+                && IsAtOuterEdge(candidate, main) && HasNearbyMeasuredCells(candidate, main, cell))).ToArray();
+        if (compactIslands.Sum(b => b.Volume) > before.VolumeMm3 * MaximumExcludedCompactVolumeFraction)
+            compactIslands = [];
+
+        var islands = narrowIslands.Concat(compactIslands).ToArray();
         var kept = bodies.Except(islands).ToArray();
-        foreach (var body in kept) FillExterior(body, minimumNotchDepthMm, cell, cancellationToken);
+        Body? dominant = mergeCoveredEdgeFragments && minimumNotchDepthMm > 0 && bodies.Length > 1
+            ? kept.FirstOrDefault(body => body.Volume >= before.VolumeMm3 * MinimumCompactMainVolumeFraction)
+            : null;
+        Body[] sameWingCandidates = dominant is null ? [] : bodies.Where(candidate =>
+            candidate != dominant && candidate.FrameIndex == dominant.FrameIndex && candidate.Holes == 0
+            && (candidate.C1 <= 0 || candidate.C0 >= 0)).ToArray();
+        Body[] coveredCandidates = dominant is null ? [] : sameWingCandidates.Where(candidate =>
+            (IsNarrow(candidate) || ((candidate.C1 - candidate.C0) * cell <= MaximumCompactIslandSpanMm + 1e-7
+                && (candidate.R1 - candidate.R0) * cell <= MaximumCompactIslandSpanMm + 1e-7))
+            && HasNearbyMeasuredCells(candidate, dominant, cell)).ToArray();
+        Body[] edgeStrips = dominant is null ? [] : sameWingCandidates.Where(candidate =>
+            IsInsideOuterWingBand(candidate, dominant, cell)).ToArray();
+        Body[] merged = [];
+        foreach (var body in kept)
+        {
+            var covered = FillExterior(body, minimumNotchDepthMm, cell, cancellationToken,
+                body == dominant ? coveredCandidates : [], body == dominant ? edgeStrips : [],
+                before.VolumeMm3 * MaximumMergedEdgeFragmentVolumeFraction);
+            if (body == dominant) merged = covered;
+        }
+        if (merged.Length > 0)
+        {
+            kept = kept.Except(merged).ToArray();
+            islands = islands.Except(merged).ToArray();
+        }
+        double excludedVolume = islands.Sum(b => b.Volume);
 
         // Expanding one solid's envelope must not consume a separate measured
         // solid or erase a declared gap. Conflicting envelopes leave the entire
@@ -54,13 +103,14 @@ public static class AngleSolidOutlineFiller
                     ? "多個主要實體使用不同重建框架，保留原模型以避免推估外框互相穿入。"
                     : "分離主要實體的補平外框會相交或接觸，保留原模型及原有間隙。";
                 var unchanged = Copy(source);
-                unchanged.OutlineFill = Report(false, reason, before, before, bodies, [], 0, cell, minimumNotchDepthMm);
+                unchanged.OutlineFill = Report(false, reason, before, before, bodies, [], 0, cell, minimumNotchDepthMm,
+                    originalOccupiedCells: originalOccupiedCells);
                 return unchanged;
             }
         }
 
         bool hasAddedCells = kept.Any(b => b.Added.Count > 0);
-        bool changed = hasAddedCells || islands.Length > 0;
+        bool changed = hasAddedCells || islands.Length > 0 || merged.Length > 0;
         if (!changed)
         {
             var unchanged = Copy(source);
@@ -82,8 +132,35 @@ public static class AngleSolidOutlineFiller
         if (Math.Abs(after.VolumeMm3 - expectedVolume) > Math.Max(.001, Math.Abs(expectedVolume) * 1e-8))
             throw new InvalidDataException("外緣補平體積與推估缺格體積不一致。");
         result.OutlineFill = Report(true, null, before, after, kept, islands, excludedVolume, cell, minimumNotchDepthMm,
-            source.Reconstructions);
+            source.Reconstructions, merged);
         return result;
+    }
+
+    private static bool IsInsideOuterWingBand(Body fragment, Body main, double cell)
+    {
+        if (fragment.R0 < main.R0 || fragment.R1 > main.R1)
+            return false;
+
+        return fragment.C0 >= 0 && fragment.C1 <= main.C1
+            && (main.C1 - fragment.C0) * cell <= MaximumIslandCrossMm + 1e-7
+            || fragment.C1 <= 0 && fragment.C0 >= main.C0
+            && (fragment.C1 - main.C0) * cell <= MaximumIslandCrossMm + 1e-7;
+    }
+
+    private static bool HasNearbyMeasuredCells(Body candidate, Body main, double cell)
+    {
+        int radius = (int)Math.Ceiling(MaximumIslandCrossMm / cell) + 1;
+        double limitSquared = MaximumIslandCrossMm * MaximumIslandCrossMm + 1e-7;
+        foreach (var (r, c) in candidate.Cells)
+        for (int dr = -radius; dr <= radius; dr++)
+        for (int dc = -radius; dc <= radius; dc++)
+        {
+            double gapR = Math.Max(0, Math.Abs(dr) - 1) * cell;
+            double gapC = Math.Max(0, Math.Abs(dc) - 1) * cell;
+            if (gapR * gapR + gapC * gapC <= limitSquared && main.Cells.Contains((r + dr, c + dc)))
+                return true;
+        }
+        return false;
     }
 
     private static Body ReadBody(SolidModel model, int solid, SolidTriangle[] triangles, CancellationToken ct)
@@ -140,7 +217,8 @@ public static class AngleSolidOutlineFiller
 
     private static (int, int) Edge(int a, int b) => a < b ? (a, b) : (b, a);
 
-    private static void FillExterior(Body body, double minimumDepth, double cell, CancellationToken ct)
+    private static Body[] FillExterior(Body body, double minimumDepth, double cell, CancellationToken ct,
+        Body[] coveredCandidates, Body[] edgeStrips, double maximumCoveredVolume)
     {
         if ((long)(body.R1 - body.R0) * (body.C1 - body.C0) > 600000)
             throw new InvalidDataException("外緣補平網格範圍過大。");
@@ -162,7 +240,7 @@ public static class AngleSolidOutlineFiller
         if (minimumDepth == 0)
         {
             body.Added.UnionWith(body.Exterior);
-            return;
+            return [];
         }
 
         // Evaluate all four edge directions against the untouched source mask.
@@ -187,6 +265,22 @@ public static class AngleSolidOutlineFiller
                 for (int r = range.High + 1; r < body.R1; r++) AddIfExterior(r, c);
         }
 
+        // A compact fragment must be completely covered by the original deep
+        // repair. A strip along the extreme wing edge can extend past that
+        // repair, but only with its original measured cells. Neither may
+        // enlarge the outline, modify the direct repair, or qualify via a pocket.
+        var covered = coveredCandidates.Where(fragment => fragment.Cells.IsSubsetOf(body.Added)).ToArray();
+        if (covered.Sum(fragment => fragment.Volume) > maximumCoveredVolume)
+            covered = [];
+        var merged = covered.Union(edgeStrips.Where(strip => strip.Cells.IsSubsetOf(body.Exterior)
+            && strip.Cells.Overlaps(body.Added))).ToArray();
+        foreach (var fragment in merged)
+        {
+            body.Cells.UnionWith(fragment.Cells);
+            body.Added.ExceptWith(fragment.Cells);
+            body.Exterior.ExceptWith(fragment.Cells);
+        }
+
         // A deep repair can close the entrance to an originally exterior void.
         // Keep the original enclosed holes untouched; only complete such newly
         // enclosed exterior pockets, so the repair cannot manufacture a new hole.
@@ -208,6 +302,7 @@ public static class AngleSolidOutlineFiller
         }
         foreach (var p in body.Exterior)
             if (!body.Added.Contains(p) && !stillExterior.Contains(p)) { body.Added.Add(p); body.FilledPocketCells++; }
+        return merged;
     }
 
     private static bool RepairedBodiesTouch(Body a, Body b)
@@ -272,14 +367,17 @@ public static class AngleSolidOutlineFiller
     }
 
     private static OutlineFillReport Report(bool applied, string? skip, SolidTopology before, SolidTopology after,
-        Body[] kept, Body[] islands, double excludedVolume, double cell, double minimumDepth, IReadOnlyList<SolidReconstruction>? frames = null) => new()
+        Body[] kept, Body[] islands, double excludedVolume, double cell, double minimumDepth,
+        IReadOnlyList<SolidReconstruction>? frames = null, Body[]? merged = null, int? originalOccupiedCells = null) => new()
     {
         Applied = applied, SkipReason = skip, SourceSolidCount = before.ClosedSolidCount,
         MinimumNotchDepthMm = minimumDepth,
         FinalSolidCount = after.ClosedSolidCount, SourceThroughHoleCount = before.ThroughHoleCount,
         FinalThroughHoleCount = after.ThroughHoleCount, ExcludedSmallIslandCount = islands.Length,
         ExcludedSmallIslandVolumeMm3 = excludedVolume,
-        OriginalOccupiedCells = kept.Sum(b => b.Cells.Count),
+        MergedEdgeFragmentCount = merged?.Length ?? 0,
+        MergedEdgeFragmentCellCount = merged?.Sum(fragment => fragment.Cells.Count) ?? 0,
+        OriginalOccupiedCells = originalOccupiedCells ?? kept.Sum(b => b.Cells.Count),
         FilledExteriorCells = applied ? kept.Sum(b => b.Added.Count) : 0,
         FilledEnclosedExteriorPocketCells = applied ? kept.Sum(b => b.FilledPocketCells) : 0,
         RetainedEnclosedHoleCells = frames is not null ? kept.Sum(b => (b.R1 - b.R0) * (b.C1 - b.C0) - b.Cells.Count - b.Exterior.Count) : 0,

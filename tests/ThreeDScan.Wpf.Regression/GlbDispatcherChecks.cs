@@ -24,6 +24,8 @@ internal static class GlbDispatcherChecks
             var viewport = (Viewport3D)view.FindName("Viewport");
             var overlay = (Canvas)view.FindName("AnnotationOverlay");
             var description = (TextBlock)view.FindName("EmptyHintDescription");
+            var diagnosticBanner = (Border)view.FindName("DiagnosticPreviewBanner");
+            Require(diagnosticBanner.Visibility == Visibility.Collapsed, "A waiting viewport must not claim to show a diagnostic model.");
             string bad = Path.Combine(work, "invalid.glb");
             byte[] badBytes = Encoding.ASCII.GetBytes("This file is deliberately not a binary glTF model.");
             File.WriteAllBytes(bad, badBytes);
@@ -81,6 +83,30 @@ internal static class GlbDispatcherChecks
             AssertTriangle(view);
             Require(view.LoadError is null && File.ReadAllBytes(valid).SequenceEqual(validBytes),
                 "A valid GLB must recover from a previous error without rewriting its source.");
+            Require(diagnosticBanner.Visibility == Visibility.Collapsed, "An ordinary GLB must not show the disconnected diagnostic warning.");
+
+            string diagnostic = Path.Combine(work, "stitch-diagnostic.glb");
+            File.WriteAllBytes(diagnostic, validBytes);
+            using (view.Dispatcher.DisableProcessing()) view.GlbPath = diagnostic;
+            await Drain(view.Dispatcher);
+            AssertTriangle(view);
+            Require(diagnosticBanner.Visibility == Visibility.Visible && !diagnosticBanner.IsHitTestVisible
+                && ((TextBlock)view.FindName("DiagnosticPreviewTitle")).Text == "拼接診斷預覽｜實體未連通",
+                "A successfully loaded diagnostic GLB must visibly identify the disconnected preview without intercepting model controls.");
+            string normalCopy = Path.Combine(work, "stitch-diagnostic-copy.glb");
+            File.WriteAllBytes(normalCopy, validBytes);
+            view.GlbPath = normalCopy;
+            await Drain(view.Dispatcher);
+            AssertTriangle(view);
+            Require(diagnosticBanner.Visibility == Visibility.Collapsed, "Diagnostic labeling must match the exact reserved filename and clear on an ordinary GLB.");
+            view.GlbPath = diagnostic;
+            await Drain(view.Dispatcher);
+            Require(diagnosticBanner.Visibility == Visibility.Visible, "Returning to the diagnostic file did not restore its banner.");
+            view.GlbPath = Path.Combine(work, "missing", "stitch-diagnostic.glb");
+            await Drain(view.Dispatcher);
+            Require(!HasScene(view) && view.LoadError is not null && diagnosticBanner.Visibility == Visibility.Collapsed,
+                "A missing diagnostic file must show its actual load error, not a stale successful-preview banner.");
+            Require(File.ReadAllBytes(diagnostic).SequenceEqual(validBytes), "Displaying the diagnostic label changed its GLB source bytes.");
 
             // Failed loads are not retried by layout. Replacing the bytes alone
             // and resizing must keep the recorded error; an explicit retry works.
@@ -126,10 +152,11 @@ internal static class GlbDispatcherChecks
             }
             await Drain(view.Dispatcher);
             Require(view.LoadError is null && !HasScene(view) && viewport.Children.Count == 0 && overlay.Children.Count == 0
+                && diagnosticBanner.Visibility == Visibility.Collapsed
                 && !(bool)typeof(GlbMeshViewport).GetField("_autoLookHeadPending", PrivateInstance)!.GetValue(view)!,
                 "A latest null path must cancel a queued load and clear model, annotations, error and pending head camera.");
             Require(description.Text.Contains("掃描完成後"), "Clearing the path must restore the normal empty-state description.");
-            Console.WriteLine("PASS GLB dispatcher-safe loading, inline errors, format and mesh-data rejection, resize stability, recovery and latest-path clearing");
+            Console.WriteLine("PASS GLB dispatcher-safe loading, inline errors, diagnostic preview label, format and mesh-data rejection, resize stability, recovery and latest-path clearing");
         }
         finally
         {

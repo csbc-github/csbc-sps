@@ -39,6 +39,33 @@
                     Margin="8"
                     Panel.ZIndex="5"
                     Visibility="Collapsed"/>
+            <Border x:Name="DiagnosticPreviewBanner"
+                    Background="#EE392B13"
+                    BorderBrush="#D5A247"
+                    BorderThickness="1"
+                    CornerRadius="4"
+                    Padding="10,7"
+                    Margin="12,12,92,0"
+                    MaxWidth="560"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    IsHitTestVisible="False"
+                    Panel.ZIndex="6"
+                    Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock x:Name="DiagnosticPreviewTitle"
+                               Text="拼接診斷預覽｜實體未連通"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               FontWeight="SemiBold"
+                               Foreground="#FFD88A"
+                               TextWrapping="Wrap"/>
+                    <TextBlock Text="僅供檢視分離實體與間隙；翼緣完整性尚未確認，非已接合模型。"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Foreground="#F2E1BF"
+                               TextWrapping="Wrap"
+                               Margin="0,3,0,0"/>
+                </StackPanel>
+            </Border>
             <StackPanel x:Name="EmptyHint"
                         VerticalAlignment="Center"
                         HorizontalAlignment="Center"

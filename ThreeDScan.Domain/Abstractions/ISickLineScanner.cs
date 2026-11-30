@@ -18,7 +18,6 @@ public interface ISickLineScanner
     Task<IReadOnlyList<MeasuredAngleIron>> MeasureAsync(
         string sessionDirectory,
         RollerBaselineRecord baseline,
-        double rollerSpeedMmPerSec,
         double gapMm,
         double minHeightMm,
         CancellationToken ct = default);

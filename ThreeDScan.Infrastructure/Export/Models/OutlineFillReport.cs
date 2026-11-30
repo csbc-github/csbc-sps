@@ -27,6 +27,10 @@ public sealed class OutlineFillReport
     public int ExcludedSmallIslandCount { get; init; }
     /// <summary>排除孤島體積（mm³）。</summary>
     public double ExcludedSmallIslandVolumeMm3 { get; init; }
+    /// <summary>由既定深缺口修補接回主體的原有翼緣片數。</summary>
+    public int MergedEdgeFragmentCount { get; init; }
+    /// <summary>併入主體的原有翼緣片格數，不計入新增推估格。</summary>
+    public int MergedEdgeFragmentCellCount { get; init; }
     /// <summary>原始保留實體佔用格數。</summary>
     public int OriginalOccupiedCells { get; init; }
     /// <summary>補入的外部連通缺格數。</summary>

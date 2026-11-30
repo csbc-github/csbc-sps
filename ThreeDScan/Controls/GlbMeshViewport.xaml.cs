@@ -167,6 +167,7 @@ public partial class GlbMeshViewport : UserControl
         _loading = true;
         try
         {
+            DiagnosticPreviewBanner.Visibility = Visibility.Collapsed;
             Viewport.Children.Clear();
             _meshModel = null;
             _annotations ??= new ViewportBoundsAnnotations(Viewport, AnnotationOverlay);
@@ -217,6 +218,8 @@ public partial class GlbMeshViewport : UserControl
                 return;
             }
             ShowMesh(mesh);
+            if (string.Equals(Path.GetFileName(path), "stitch-diagnostic.glb", StringComparison.OrdinalIgnoreCase))
+                DiagnosticPreviewBanner.Visibility = Visibility.Visible;
         }
         finally
         {

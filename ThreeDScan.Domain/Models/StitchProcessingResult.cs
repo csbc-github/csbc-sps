@@ -15,6 +15,9 @@ public sealed class StitchProcessingResult
     /// <summary>GLB 路徑。</summary>
     public string? GlbPath { get; init; }
 
+    /// <summary>分離實體的 GLB 診斷預覽，不屬於正式模型附件。</summary>
+    public string? DiagnosticGlbPath { get; init; }
+
     /// <summary>STEP 路徑。</summary>
     public string? StepPath { get; init; }
 

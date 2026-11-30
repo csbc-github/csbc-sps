@@ -1,0 +1,34 @@
+{
+    "sourceTaskId":  "SURFACE-de1962e157ad416a9561ea6af81de5b6",
+    "seamNumber":  2,
+    "beforeFixFailure":  "擬合資料與驗證資料不可重疊。",
+    "originalApiBinarySha256":  "95cd896be03d8d647fe4555c1c8b4fdab28cf728d31c8b20758c3cae4bff09a2",
+    "selection":  "Original scanner-row index modulo stride equals phase; all selected XYZ and original intensity/raw indices retained without transformation.",
+    "fixture":  [
+                    {
+                        "source":  "ThreeDScan.Api/bin/x64/Debug/net10.0-windows/export/tasks/SURFACE-de1962e157ad416a9561ea6af81de5b6/segment-002/processed/angle_steel_scanner.ply",
+                        "sourceSha256":  "f1f41985a323b564f64431f7840081e0691550a6ed6f0cee0b0f34007ef2ec56",
+                        "originalPointCount":  1734715,
+                        "selectedPointCount":  216840,
+                        "stride":  8,
+                        "phase":  2,
+                        "file":  "segment-002-stride-8-phase-2.csv.gz",
+                        "sha256":  "b92a7ce3b57c7446494bd7fe69fb75bd6f30cf72542fbeac98bab1e1c17da674",
+                        "compressedBytes":  2594350
+                    },
+                    {
+                        "source":  "ThreeDScan.Api/bin/x64/Debug/net10.0-windows/export/tasks/SURFACE-de1962e157ad416a9561ea6af81de5b6/segment-003/processed/angle_steel_scanner.ply",
+                        "sourceSha256":  "4c2021fc8ffeca6e32e30196a041ff206ba5dcfd342353b011c746f926cc824a",
+                        "originalPointCount":  1734665,
+                        "selectedPointCount":  216833,
+                        "stride":  8,
+                        "phase":  2,
+                        "file":  "segment-003-stride-8-phase-2.csv.gz",
+                        "sha256":  "2bfa9c3f4ee5736b2d91b856f09602973d71bb7e8561ff8e0b5fa0e8add98460",
+                        "compressedBytes":  2617674
+                    }
+                ],
+    "material":  "bulb_steel",
+    "materialLabel":  "球型鋼：寬板加圓頭，非標準 L 型角鋼",
+    "regressionPurpose":  "Prevent training data from entering final-frame held-out seam measurements; no assertion that the recording passes all geometry/width gates."
+}

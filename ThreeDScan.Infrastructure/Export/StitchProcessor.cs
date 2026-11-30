@@ -158,7 +158,7 @@ public static class StitchProcessor
         cancellationToken.ThrowIfCancellationRequested();
         ScanPly.Write(ply, header, OutputPoints(), count, "Configured rigid absolute coordinates, exact raw/source indices, millimetres", true);
         double? resolvedThickness = ResolveThickness(segments, thicknessMm, warnings);
-        string? gltf = null, glb = null, step = null, modelReport = null;
+        string? gltf = null, glb = null, step = null, modelReport = null, diagnosticGlb = null;
         if (options.ExportModels)
         {
             if (resolvedThickness is null)
@@ -174,46 +174,63 @@ public static class StitchProcessor
                     var local = points.SelectMany((part, i) => part.Where((_, j) => retained[i][j]))
                         .Select(p => RigidTransforms.Apply(firstInverse, p)).ToArray();
                     var model = AngleSolidBuilder.Build(local, new SolidExportOptions(resolvedThickness.Value, options.MeshCellMm));
+                    bool requireConnectedModel = options.Mode == StitchMode.NominalButtJoin
+                        && segments.Count > 1 && options.NominalGapMm == 0;
                     if (options.FillOuterEdges)
                     {
-                        model = AngleSolidOutlineFiller.Fill(model, options.OuterEdgeRepairMinDepthMm, cancellationToken);
+                        model = AngleSolidOutlineFiller.Fill(model, options.OuterEdgeRepairMinDepthMm,
+                            mergeCoveredEdgeFragments: requireConnectedModel, cancellationToken);
                     }
                     TransformModel(model, transforms[0]);
                     var topology = model.Validate();
-                    if (options.Mode == StitchMode.NominalButtJoin && segments.Count > 1 && options.NominalGapMm == 0
-                        && topology.ClosedSolidCount != 1)
+                    if (requireConnectedModel && topology.ClosedSolidCount != 1)
                     {
-                        throw new InvalidDataException($"零間隙首尾對接需建立單一連通實體，目前仍有 {topology.ClosedSolidCount} 個分離實體；未將分離模型當成已接合結果。");
+                        string preview = Path.Combine(outputDirectory, "stitch-diagnostic.glb");
+                        SolidGltfWriter.WriteDiagnosticPreview(preview, model, topology.ClosedSolidCount);
+                        diagnosticGlb = preview;
+                        warnings.Add($"零間隙首尾對接仍有 {topology.ClosedSolidCount} 個分離實體。已產生 GLB 診斷預覽，正式模型附件須為單一連通實體。");
                     }
-                    gltf = Path.Combine(outputDirectory, "stitched.gltf");
-                    glb = Path.Combine(outputDirectory, "stitched.glb");
-                    step = Path.Combine(outputDirectory, "stitched.step");
-                    modelReport = Path.Combine(outputDirectory, "model-export-report.json");
-                    SolidGltfWriter.Write(gltf, glb, model);
-                    SolidStepWriter.Write(step, model);
-                    using var file = new FileStream(modelReport, FileMode.CreateNew);
-                    JsonSerializer.Serialize(file, new
+                    else
                     {
-                        schemaVersion = 1,
-                        topology,
-                        model.Options,
-                        model.Reconstructions,
-                        edgeInfill = model.OutlineFill,
-                        thicknessSource = thicknessMm is not null ? "Explicit caller dimension" : "Consistent independent left/right inner-reference predictions",
-                        coordinateFrame = "STEP: absolute XYZ millimetres. GLTF/GLB: Y-up metres, (X,Y,Z) mm -> (0.001*X,0.001*Z,-0.001*Y).",
-                        assumptions = new[]
+                        gltf = Path.Combine(outputDirectory, "stitched.gltf");
+                        glb = Path.Combine(outputDirectory, "stitched.glb");
+                        step = Path.Combine(outputDirectory, "stitched.step");
+                        modelReport = Path.Combine(outputDirectory, "model-export-report.json");
+                        SolidGltfWriter.Write(gltf, glb, model);
+                        SolidStepWriter.Write(step, model);
+                        using var file = new FileStream(modelReport, FileMode.CreateNew);
+                        JsonSerializer.Serialize(file, new
                         {
-                            "Planar wing reconstruction; hidden side walls and bend radius are inferred.",
-                            !(model.OutlineFill?.FilledExteriorCells > 0)
-                                ? "Only independently supported measured wing points and measured rounded-ridge neighbours define the CAD footprint; other original measurements stay in PLY and are not projected into extra solids. No empty seam/ridge is bridged."
-                                : "Exterior notches deeper than the configured threshold are repaired within each body's fixed model envelope. Smaller edge variations and all enclosed holes are retained. Added border material is inferred. Separate major bodies and declared gaps remain separate; original measured PLY coordinates and seam-quality flags are unchanged.",
-                            "Resolved footprint voids are preserved; enclosed sampling gaps up to four grid cells may be filled by the inherited solid builder.",
-                            "A missing scan region may appear as a hole. Model reconstruction is not an independent dimensional inspection.",
-                        },
-                    }, ExtractionJson.Options);
+                            schemaVersion = 1,
+                            topology,
+                            model.Options,
+                            model.Reconstructions,
+                            edgeInfill = model.OutlineFill,
+                            thicknessSource = thicknessMm is not null ? "Explicit caller dimension" : "Consistent independent left/right inner-reference predictions",
+                            coordinateFrame = "STEP: absolute XYZ millimetres. GLTF/GLB: Y-up metres, (X,Y,Z) mm -> (0.001*X,0.001*Z,-0.001*Y).",
+                            assumptions = new[]
+                            {
+                                "Planar wing reconstruction; hidden side walls and bend radius are inferred.",
+                                !(model.OutlineFill?.FilledExteriorCells > 0)
+                                    ? "Only independently supported measured wing points and measured rounded-ridge neighbours define the CAD footprint; other original measurements stay in PLY and are not projected into extra solids. No empty seam/ridge is bridged."
+                                    : "Exterior notches deeper than the configured threshold are repaired within each body's fixed model envelope. Smaller edge variations and all enclosed holes are retained. Added border material is inferred. Separate major bodies and declared gaps remain separate; original measured PLY coordinates and seam-quality flags are unchanged.",
+                                "Resolved footprint voids are preserved; enclosed sampling gaps up to four grid cells may be filled by the inherited solid builder.",
+                                "A missing scan region may appear as a hole. Model reconstruction is not an independent dimensional inspection.",
+                            },
+                        }, ExtractionJson.Options);
+                    }
                     if (model.OutlineFill?.FilledExteriorCells > 0)
                     {
                         warnings.Add($"模型僅修補深度超過 {options.OuterEdgeRepairMinDepthMm:0.###} mm 的外緣缺口；補入部分為推估幾何，原始點雲、內部孔洞與接縫品質判定保留。");
+                    }
+                    if (model.OutlineFill?.ExcludedSmallIslandCount > 0)
+                    {
+                        warnings.Add($"模型已排除 {model.OutlineFill.ExcludedSmallIslandCount} 個微小邊緣碎片（共 {model.OutlineFill.ExcludedSmallIslandVolumeMm3:0.###} mm³）；原始量測點雲完整保留。");
+                    }
+                    if (model.OutlineFill?.MergedEdgeFragmentCount > 0)
+                    {
+                        warnings.Add($"模型保留 {model.OutlineFill.MergedEdgeFragmentCount} 個由深缺口修補接回的翼緣片，"
+                            + $"共 {model.OutlineFill.MergedEdgeFragmentCellCount} 個原有格併入主體。");
                     }
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException)
@@ -233,6 +250,7 @@ public static class StitchProcessor
             ReportPath = report,
             GltfPath = gltf,
             GlbPath = glb,
+            DiagnosticGlbPath = diagnosticGlb,
             StepPath = step,
             ModelReportPath = modelReport,
             SegmentCount = segments.Count,

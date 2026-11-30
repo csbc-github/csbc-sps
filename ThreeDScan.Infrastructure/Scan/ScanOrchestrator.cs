@@ -366,6 +366,7 @@ public sealed class ScanOrchestrator : IScanOrchestrator
 
         var completionWarnings = result.ValidationPassed ? result.Warnings : result.Warnings
             .Append("翼緣完整性未確認；依目前設定保留警告並完成點雲拼接。").ToArray();
+        const string diagnosticGlbArtifact = "stitch-diagnostic-glb";
         var zip = await BuildAttachmentsAsync(d, result, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         await _store.UpdateAsync(d.TaskId, x =>
@@ -383,6 +384,15 @@ public sealed class ScanOrchestrator : IScanOrchestrator
                 ContentType = "application/json",
                 DownloadName = "stitch-report.json",
             };
+            if (result.DiagnosticGlbPath is { } diagnosticPath)
+            {
+                x.Artifacts[diagnosticGlbArtifact] = new ArtifactDocument
+                {
+                    Path = diagnosticPath,
+                    ContentType = "model/gltf-binary",
+                    DownloadName = $"{d.TaskId}-stitch-diagnostic.glb",
+                };
+            }
             if (zip is not null)
             {
                 x.Artifacts["attachments"] = new ArtifactDocument
@@ -407,6 +417,7 @@ public sealed class ScanOrchestrator : IScanOrchestrator
                 pointCloudUrl = ArtifactUrl(x, "merged"),
                 attachmentsAvailable = zip is not null,
                 attachmentsUrl = zip is null ? null : x.BaseUrl + $"/api/scan/surface/{d.TaskId}/attachments",
+                diagnosticGlbUrl = result.DiagnosticGlbPath is null ? null : ArtifactUrl(x, diagnosticGlbArtifact),
                 result.SegmentCount,
                 stitchMode = x.StitchMode.ToString(),
                 x.NominalGapMm,
@@ -424,8 +435,10 @@ public sealed class ScanOrchestrator : IScanOrchestrator
                 x.AttachmentsUnavailableReason,
             });
         }, ct).ConfigureAwait(false);
-        WriteGlbPointer(d, result.GlbPath ?? result.StitchedPlyPath);
-        WriteStatus("complete", d, d.Segments.Count, result.ValidationPassed ? "拼接完成" : "點雲拼接完成；翼緣完整性未確認");
+        WriteGlbPointer(d, result.GlbPath ?? result.DiagnosticGlbPath ?? result.StitchedPlyPath);
+        WriteStatus("complete", d, d.Segments.Count, result.DiagnosticGlbPath is not null
+            ? "點雲拼接完成，已產生分離實體的 GLB 診斷預覽"
+            : result.ValidationPassed ? "拼接完成" : "點雲拼接完成；翼緣完整性未確認");
     }
 
     /// <inheritdoc />

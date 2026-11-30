@@ -1,0 +1,168 @@
+{
+  "sourceTaskId": "SURFACE-054d80927d834420b57ffae20dc5bada",
+  "seamNumber": 2,
+  "material": "angle_steel",
+  "materialLabel": "L \u578B\u89D2\u92FC\uFF1B\u8207\u7403\u578B\u92FC\u7368\u7ACB\u4FDD\u5B58\u7684\u5BE6\u969B\u91CF\u6E2C\u9304\u6A94",
+  "beforeFixFailure": "Original public pair returns failed only because one or both held-out wing support fractions are below unchanged 0.7. RMS/P95/width/own-interior/disjoint gates pass; no overlap exception.",
+  "originalApiBinarySha256": "95cd896be03d8d647fe4555c1c8b4fdab28cf728d31c8b20758c3cae4bff09a2",
+  "selection": "Fixed original scanner-row phase 0; first qualifying public-pair outcome tested in predeclared stride order 16,8,4. Selected XYZ doubles, original intensity/raw_point_index strings and original source_point_index retained without transformation or coordinate quantization.",
+  "fixture": [
+    {
+      "source": "ThreeDScan.Api/bin/x64/Debug/net10.0-windows/export/tasks/SURFACE-054d80927d834420b57ffae20dc5bada/segment-002/processed/angle_steel_scanner.ply",
+      "sourceSha256": "d11f33445e5cb9a72a31faa4aede37a45f7f815ae5c2586558003916f5f4dd49",
+      "originalPointCount": 1044999,
+      "selectedPointCount": 65313,
+      "stride": 16,
+      "phase": 0,
+      "file": "segment-002-stride-16-phase-0.csv.gz",
+      "sha256": "f8fe906428fa8e01322fb61d3c353e244d7bc522cce6c14968d1d1ca6d6ea95e",
+      "compressedBytes": 887108
+    },
+    {
+      "source": "ThreeDScan.Api/bin/x64/Debug/net10.0-windows/export/tasks/SURFACE-054d80927d834420b57ffae20dc5bada/segment-003/processed/angle_steel_scanner.ply",
+      "sourceSha256": "0a6f2f6db17880796f4a18d037581acfebcd3493a8ecf920b4fbd7fac5c0fbc7",
+      "originalPointCount": 1045212,
+      "selectedPointCount": 65326,
+      "stride": 16,
+      "phase": 0,
+      "file": "segment-003-stride-16-phase-0.csv.gz",
+      "sha256": "8dd13d282c7901c05e347944b82361ce33fb5487df1d64d06baf232b8db2c2eb",
+      "compressedBytes": 884037
+    }
+  ],
+  "baselineValidation": {
+    "passed": false,
+    "profileSampleCount": 112,
+    "crossSectionHeightRmsMm": 0.35470482711095114,
+    "crossSectionHeightMedianAbsoluteMm": 0.35099375475758343,
+    "crossSectionHeightP95AbsoluteMm": 0.4844615943317329,
+    "crossSectionHeightMaxAbsoluteMm": 0.5323728212463834,
+    "profileSpanMm": 127.99999999999999,
+    "observedEnvelopeGapMm": 0.016278155151098872,
+    "flangeAngleDifferenceDegrees": 0.1930149100365952,
+    "nominalGapMm": 0,
+    "seamYmm": 294.6660228745129,
+    "fitAndValidationIndicesDisjoint": true,
+    "method": "Held-out end cross-sections projected perpendicular to the long axis; no spatial overlap registration",
+    "absoluteLongitudinalPlacementVerified": false,
+    "physicalOverallLengthVerified": false,
+    "fullSection": {
+      "passed": true,
+      "leftEdgeDistanceMm": 0.8955271733620599,
+      "rightEdgeDistanceMm": 0.11814428443833495,
+      "commonCoverageRatio": 0.9939447586870265,
+      "leftWidthMm": 138.34584160859677,
+      "rightWidthMm": 137.5081241530103,
+      "leftScanLeftEdge": {
+        "u": 2.3992478787723712,
+        "z": 8.533669273216951,
+        "support": 4
+      },
+      "rightScanLeftEdge": {
+        "u": 3.147453416063996,
+        "z": 9.025764174832474,
+        "support": 11
+      },
+      "leftScanRightEdge": {
+        "u": 140.74508948736914,
+        "z": 8.322455267621521,
+        "support": 7
+      },
+      "rightScanRightEdge": {
+        "u": 140.6555775690743,
+        "z": 8.39956355789321,
+        "support": 6
+      }
+    },
+    "unfilteredFullSection": {
+      "passed": true,
+      "leftEdgeDistanceMm": 0.4427555639149177,
+      "rightEdgeDistanceMm": 0.11814428443833495,
+      "commonCoverageRatio": 0.9993188616999664,
+      "leftWidthMm": 138.34584160859677,
+      "rightWidthMm": 138.25160895722678,
+      "leftScanLeftEdge": {
+        "u": 2.3992478787723712,
+        "z": 8.533669273216951,
+        "support": 4
+      },
+      "rightScanLeftEdge": {
+        "u": 2.4039686118475316,
+        "z": 8.09093887663586,
+        "support": 3
+      },
+      "leftScanRightEdge": {
+        "u": 140.74508948736914,
+        "z": 8.322455267621521,
+        "support": 7
+      },
+      "rightScanRightEdge": {
+        "u": 140.6555775690743,
+        "z": 8.39956355789321,
+        "support": 6
+      }
+    },
+    "edgeSamplingRule": "Measured transverse bins with \u003E=3 points, longitudinal span \u003E= half the band, and a three-column median of occupied longitudinal cells \u003E= half the typical occupancy of their own wing; physical cell size is ProfileBinMm and measured neighbour gap is at most 1.5 mm. Independent end/interior bands use the same rule. Endpoints remain actual measured bin medians. Boundary filtering does not change the retained measurement output.",
+    "leftEndInteriorCoverage": {
+      "passed": true,
+      "leftEdgeDistanceMm": 0.10931929470736179,
+      "rightEdgeDistanceMm": 0.061676396237714926,
+      "commonCoverageRatio": 0.9992100835158768,
+      "leftWidthMm": 138.39348450706643,
+      "rightWidthMm": 138.34584160859677,
+      "leftScanLeftEdge": {
+        "u": 2.2899285840650094,
+        "z": 0,
+        "support": 29
+      },
+      "rightScanLeftEdge": {
+        "u": 2.3992478787723712,
+        "z": 0,
+        "support": 4
+      },
+      "leftScanRightEdge": {
+        "u": 140.68341309113143,
+        "z": 0,
+        "support": 41
+      },
+      "rightScanRightEdge": {
+        "u": 140.74508948736914,
+        "z": 0,
+        "support": 7
+      }
+    },
+    "rightEndInteriorCoverage": {
+      "passed": true,
+      "leftEdgeDistanceMm": 0.7845921105425262,
+      "rightEdgeDistanceMm": 0.5481402892171445,
+      "commonCoverageRatio": 0.99430400721776,
+      "leftWidthMm": 137.74457597433567,
+      "rightWidthMm": 137.5081241530103,
+      "leftScanLeftEdge": {
+        "u": 2.36286130552147,
+        "z": 0,
+        "support": 44
+      },
+      "rightScanLeftEdge": {
+        "u": 3.147453416063996,
+        "z": 0,
+        "support": 11
+      },
+      "leftScanRightEdge": {
+        "u": 140.10743727985715,
+        "z": 0,
+        "support": 28
+      },
+      "rightScanRightEdge": {
+        "u": 140.6555775690743,
+        "z": 0,
+        "support": 6
+      }
+    },
+    "interiorCoverageCoordinateFrame": "Transverse U projection only; Z=0 in own-interior width checks. FullSection compares actual measured end-to-end U/Z profiles.",
+    "leftEndWingSupportFraction": 0.7273141814865481,
+    "rightEndWingSupportFraction": 0.4878607420980302,
+    "wingSupportRule": "Corresponding left/right training wing selected by local transverse side: orthogonal distance \u003C= max(MinimumPlaneToleranceMm, 3*wing RMS); no refitting on held-out points. At least 70% held-out support and each end\u0027s own interior-width check are required. Excluded profile noise remains in the retained measured point cloud."
+  },
+  "regressionPurpose": "Keep real L-angle seam end support distinct from bulb-steel holdout regression; preserve original 0.7 support, 0.5mm RMS, 1mm P95 and independent fitting/validation gates. Fixed near-end 12-24mm training may classify the unchanged held-out end measurements; no validation point fitting or deletion."
+}

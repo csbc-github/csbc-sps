@@ -22,7 +22,7 @@ namespace ThreeDScan.LineScan.Regression;
 
 internal static class HttpChecks
 {
-    internal static async Task RunAsync(Program.ServiceCase measured)
+    internal static async Task RunAsync(Program.ServiceCase measured = default!, bool startContractOnly = false)
     {
         var proxy = DispatchProxy.Create<IScanAppService, ScanApplicationBridge>();
         var bridge = (ScanApplicationBridge)(object)proxy;
@@ -49,6 +49,24 @@ internal static class HttpChecks
             string address = server.Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             Program.Check(new Uri(address).IsLoopback, "HTTP test listens on loopback only");
             using var client = new HttpClient { BaseAddress = new Uri(address) };
+
+            using var start = await client.PostAsJsonAsync("/api/scan/line/start", new { scannerId = "regression" });
+            Program.Check(start.IsSuccessStatusCode && bridge.StartCalls == 1 && bridge.LastScannerId == "regression",
+                "line start reaches the application with scannerId alone");
+            using var legacyStart = await client.PostAsJsonAsync("/api/scan/line/start", new { scannerId = "regression", rollerSpeed = 0 });
+            Program.Check(legacyStart.IsSuccessStatusCode && bridge.StartCalls == 2,
+                "line start ignores the retired speed field from older clients");
+            using var invalidStart = await client.PostAsJsonAsync("/api/scan/line/start", new { });
+            Program.Check(invalidStart.StatusCode == HttpStatusCode.BadRequest && bridge.StartCalls == 2,
+                "line start still requires scannerId");
+
+            const string legacyTaskJson = """{"taskId":"legacy-task","rollerSpeed":100}""";
+            var legacyTask = JsonSerializer.Deserialize<TaskDocument>(legacyTaskJson, JsonDefaults.Options);
+            Program.Check(legacyTask?.TaskId == "legacy-task" &&
+                !JsonSerializer.Serialize(legacyTask, JsonDefaults.Options).Contains("rollerSpeed", StringComparison.OrdinalIgnoreCase),
+                "old task JSON remains readable and no longer writes speed");
+
+            if (startContractOnly) return;
 
             using var profileResponse = await client.PostAsJsonAsync("/api/scan/profile", new { scannerId = "regression" });
             Program.Check(profileResponse.StatusCode == HttpStatusCode.OK, "real profile controller returns 200");
@@ -112,12 +130,18 @@ internal static class HttpChecks
 public class ScanApplicationBridge : DispatchProxy
 {
     internal Program.ServiceCase Measured { get; set; } = null!;
+    internal int StartCalls { get; private set; }
+    internal string? LastScannerId { get; private set; }
     internal int CompleteCalls { get; private set; }
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         switch (targetMethod!.Name)
         {
+            case nameof(IScanAppService.StartLineScanAsync):
+                StartCalls++;
+                LastScannerId = ((LineScanRequest)args![0]!).ScannerId;
+                return Task.FromResult(DasOperationResult<LineScanStartData>.Ok(new() { TaskId = "regression-task" }));
             case nameof(IScanAppService.CaptureLineProfileAsync):
                 if (((LineScanProfileRequest)args![0]!).ScannerId == "test-failure")
                     return Task.FromResult(DasOperationResult<LineScanProfileData>.Fail("TEST_CAPTURE_FAILURE", "Intentional test failure"));

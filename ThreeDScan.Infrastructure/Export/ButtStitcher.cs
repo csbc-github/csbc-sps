@@ -48,10 +48,12 @@ public static class ButtStitcher
                 .Where(i => distance(i) >= min && distance(i) <= max).ToArray();
         }
 
-        bool OnWing(EndFrame frame, ScanVector raw)
+        bool OnWing(EndFrame frame, ScanVector raw, bool nearEnd = true)
         {
             var local = frame.Align(raw);
             var plane = local.X < 0 ? frame.LeftSurface : frame.RightSurface;
+            if (nearEnd)
+                plane = (local.X < 0 ? frame.WingSupportLeftSurface : frame.WingSupportRightSurface) ?? plane;
             double distance = Math.Abs(local.Z - plane.A * local.X - plane.B * local.Y - plane.C)
                 / Math.Sqrt(1 + plane.A * plane.A + plane.B * plane.B);
             return distance <= Math.Max(options.MinimumPlaneToleranceMm, 3 * plane.RmsMm);
@@ -134,7 +136,8 @@ public static class ButtStitcher
         double rms = Math.Sqrt(comparisons.Average(p => p.DeltaMm * p.DeltaMm));
         var abs = comparisons.Select(p => Math.Abs(p.DeltaMm)).ToArray();
         double p95 = StitchMath.Quantile(abs, .95);
-        bool disjoint = !validationA.Intersect(fitA.Concat(profileFitA)).Any() && !validationB.Intersect(fitB.Concat(profileFitB)).Any();
+        bool disjoint = !validationA.Intersect(fitA.Concat(profileFitA).Concat(fa.WingSupportTrainingIndices)).Any()
+            && !validationB.Intersect(fitB.Concat(profileFitB).Concat(fb.WingSupportTrainingIndices)).Any();
         var rawFullSection = StitchMath.CheckEdges(vpA, vpB, options);
         var edgeA = StitchMath.EdgeProfile(aa, validationA, options.ProfileBinMm, shift.X);
         var edgeB = StitchMath.EdgeProfile(bb, validationB, options.ProfileBinMm, shift.X + correction[0][2]);
@@ -142,8 +145,8 @@ public static class ButtStitcher
         // Both end profiles must also cover their own independently measured
         // interior wing width. Two similarly incomplete ends must not pass just
         // because they agree with one another after off-wing noise rejection.
-        var interiorIndicesA = fitA.Where(i => OnWing(fa, cloudA.Points[i].Position)).ToArray();
-        var interiorIndicesB = fitB.Where(i => OnWing(fb, cloudB.Points[i].Position)).ToArray();
+        var interiorIndicesA = fitA.Where(i => OnWing(fa, cloudA.Points[i].Position, nearEnd: false)).ToArray();
+        var interiorIndicesB = fitB.Where(i => OnWing(fb, cloudB.Points[i].Position, nearEnd: false)).ToArray();
         var interiorA = StitchMath.EdgeProfile(aa, interiorIndicesA, options.ProfileBinMm, shift.X);
         var interiorB = StitchMath.EdgeProfile(bb, interiorIndicesB, options.ProfileBinMm, shift.X + correction[0][2]);
         if (interiorA.Length < 30 || interiorB.Length < 30)
@@ -251,6 +254,17 @@ public static class ButtStitcher
         // end stations. Final plane parameters come only from the training band;
         // the near-end profile/validation bands remain excluded from that fit.
         var coarse = GeometryFitting.FitWings(points, sourceIndices, maximumRms);
+        // A broad face and an end cap can outscore the true narrow second
+        // face. Such a transverse "ridge" has reversed or unusable full-width
+        // ends. Re-select only that invalid case, under all existing plane
+        // quality checks and without imposing a scanner-axis/profile prior.
+        if (!TryMeasureEnds(coarse, options, out _, out _))
+        {
+            if (!GeometryFitting.TryFitWings(points, sourceIndices, maximumRms, out var consistent, out var reason,
+                    acceptCandidate: candidate => TryMeasureEnds(candidate, options, out _, out _)))
+                throw new InvalidOperationException("無法取得可分離擬合與驗證區域的一致頭尾方向：" + reason);
+            coarse = consistent!;
+        }
         var supported = coarse.Left.Indices.Concat(coarse.Right.Indices).Distinct().ToArray();
         double Station(ScanVector p, WingFit basis) => (p - basis.RidgeOrigin).Dot(basis.LongAxis);
         double low = supported.Min(i => Station(points[i], coarse));
@@ -307,7 +321,75 @@ public static class ButtStitcher
         }
         var left = LocalSurface(basis.Left);
         var right = LocalSurface(basis.Right);
-        return new EndFrame(origin, cross, axis, up, left, right, basis.Angle, origin.Y);
+        var frame = new EndFrame(origin, cross, axis, up, left, right, basis.Angle, origin.Y);
+        return WithNearEndWingSupport(frame, coarse, points, upper, options);
+    }
+
+    private static EndFrame WithNearEndWingSupport(EndFrame frame, WingFit coarse, ScanVector[] points,
+        bool upper, ButtStitchOptions options)
+    {
+        // The distant plane-training band defines the rigid frame. Its tiny
+        // inlier RMS is not a prediction of a real end's local slope. Learn
+        // material support from the already separate profile-training band,
+        // keeping the complete 0..ValidationDepthMm band strictly held out.
+        var near = Enumerable.Range(0, points.Length).Where(i =>
+        {
+            double station = frame.Align(points[i]).Y;
+            double depth = upper ? -station : station;
+            return depth >= options.ProfileTrainingStartMm && depth <= options.ProfileTrainingEndMm;
+        }).ToArray();
+        PlaneFit[] coarsePlanes = [coarse.Left, coarse.Right];
+        var selected = new int[2][];
+        var support = new FittedSurface[2];
+        PlaneFit? firstReference = null;
+        for (int side = 0; side < 2; side++)
+        {
+            var original = side == 0 ? frame.LeftSurface : frame.RightSurface;
+            var normal = (frame.CrossAxis.Scale(-original.A) + frame.LongAxis.Scale(-original.B) + frame.UpAxis).Normalize();
+            var reference = coarsePlanes.OrderByDescending(p => Math.Abs(normal.Dot(p.Normal))).First();
+            if (side == 0) firstReference = reference;
+            else if (ReferenceEquals(firstReference, reference)) return frame;
+            var membership = new bool[points.Length];
+            foreach (int index in reference.Indices) membership[index] = true;
+            selected[side] = near.Where(i => membership[i] && (frame.Align(points[i]).X < 0) == (side == 0)).ToArray();
+            if (selected[side].Length < 100) return frame;
+            PlaneFit plane;
+            try { plane = GeometryFitting.Plane(points, selected[side]); }
+            catch (InvalidOperationException) { return frame; }
+            if (!double.IsFinite(plane.Rms) || plane.Rms > options.MaximumValidationRmsMm) return frame;
+            double denominator = plane.Normal.Dot(frame.UpAxis);
+            if (!double.IsFinite(denominator) || Math.Abs(denominator) < 1e-6) return frame;
+            support[side] = new FittedSurface(-plane.Normal.Dot(frame.CrossAxis) / denominator,
+                -plane.Normal.Dot(frame.LongAxis) / denominator, (plane.D - plane.Normal.Dot(frame.Origin)) / denominator,
+                plane.Rms, plane.Indices.Length, selected[side].Length);
+        }
+        return new EndFrame(frame.Origin, frame.CrossAxis, frame.LongAxis, frame.UpAxis,
+            frame.LeftSurface, frame.RightSurface, frame.PlaneNormalAngleDegrees, frame.EndpointYmm)
+        {
+            WingSupportLeftSurface = support[0], WingSupportRightSurface = support[1],
+            WingSupportTrainingIndices = selected[0].Concat(selected[1]).ToArray(),
+        };
+    }
+
+    private static bool TryMeasureEnds(WingFit fit, ButtStitchOptions options, out double head, out double tail)
+    {
+        head = tail = double.NaN;
+        try
+        {
+            var basis = SectionBasis(fit, fit.LongAxis);
+            var aligned = fit.Left.Indices.Concat(fit.Right.Indices).Distinct().Select(i =>
+            {
+                var d = fit.Points[i] - fit.RidgeOrigin;
+                return new ScanVector(d.Dot(basis.Cross), d.Dot(fit.LongAxis), d.Dot(basis.Up));
+            }).ToArray();
+            head = EndCut(aligned, false, options);
+            tail = EndCut(aligned, true, options);
+            return tail - head >= options.PlaneTrainingStartMm + options.PlaneTrainingDepthMm + 5;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private static (ScanVector Cross, ScanVector Up, PlaneFit Left, PlaneFit Right, double Angle) SectionBasis(WingFit fit, ScanVector axis)

@@ -13,7 +13,13 @@ internal static class SolidGltfWriter
     /// <param name="gltfPath">glTF 路徑。</param>
     /// <param name="glbPath">GLB 路徑。</param>
     /// <param name="model">實體。</param>
-    internal static void Write(string gltfPath, string glbPath, SolidModel model)
+    internal static void Write(string gltfPath, string glbPath, SolidModel model) =>
+        WriteModel(gltfPath, glbPath, model, null);
+
+    internal static void WriteDiagnosticPreview(string glbPath, SolidModel model, int closedSolidCount) =>
+        WriteModel(null, glbPath, model, closedSolidCount);
+
+    private static void WriteModel(string? gltfPath, string glbPath, SolidModel model, int? disconnectedSolidCount)
     {
         var normals = new ScanVector[model.Vertices.Count];
         foreach (var t in model.Triangles)
@@ -68,7 +74,7 @@ internal static class SolidGltfWriter
                 asset = new { version = "2.0", generator = "Scan3D.Processing.Legacy.Stitching C# solid exporter" },
                 scene = 0,
                 scenes = new[] { new { nodes = new[] { 0 } } },
-                nodes = new[] { new { mesh = 0, name = "Stitched angle steel" } },
+                nodes = new[] { new { mesh = 0, name = disconnectedSolidCount is null ? "Stitched angle steel" : "Diagnostic preview - disconnected solids" } },
                 meshes = new[] { new { name = "Solid", primitives = new[] { new { attributes = new { POSITION = 0, NORMAL = 1 }, indices = 2, material = 0, mode = 4 } } } },
                 materials = new[] { new { name = "Steel", pbrMetallicRoughness = new { baseColorFactor = new[] { .30, .54, .59, 1.0 }, metallicFactor = .65, roughnessFactor = .45 } } },
                 buffers = new[] { new { uri, byteLength = buffer.Length } },
@@ -98,6 +104,9 @@ internal static class SolidGltfWriter
                     outerEdgesFilled = model.OutlineFill?.FilledExteriorCells > 0,
                     addedOuterGeometryIsEstimated = model.OutlineFill?.FilledExteriorCells > 0,
                     measuredPointCloudUnchanged = true,
+                    diagnosticPreview = disconnectedSolidCount is int count
+                        ? new { reason = "DisconnectedSolids", closedSolidCount = count }
+                        : null,
                     edgeInfillReport = model.OutlineFill is null
                         ? (JsonElement?)null
                         : JsonSerializer.SerializeToElement(model.OutlineFill, ExtractionJson.Options),
@@ -109,7 +118,8 @@ internal static class SolidGltfWriter
         {
             DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
         };
-        File.WriteAllText(gltfPath, JsonSerializer.Serialize(Document("data:application/octet-stream;base64," + Convert.ToBase64String(buffer)), jsonOptions), new UTF8Encoding(false));
+        if (gltfPath is not null)
+            File.WriteAllText(gltfPath, JsonSerializer.Serialize(Document("data:application/octet-stream;base64," + Convert.ToBase64String(buffer)), jsonOptions), new UTF8Encoding(false));
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(Document(null), jsonOptions);
         int jsonLength = (json.Length + 3) & ~3, binLength = (buffer.Length + 3) & ~3;
         using var glb = new BinaryWriter(File.Create(glbPath));

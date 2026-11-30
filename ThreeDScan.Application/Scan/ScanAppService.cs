@@ -162,7 +162,6 @@ public sealed class ScanAppService : IScanAppService
             TraceId = traceId,
             Status = "Processing",
             Phase = "LineAcquiring",
-            RollerSpeed = request.RollerSpeed,
             CreatedAt = startedAt,
             UpdatedAt = startedAt,
         };
@@ -289,7 +288,6 @@ public sealed class ScanAppService : IScanAppService
             var parts = await _lineScanner.MeasureAsync(
                 sessionDir,
                 baseline,
-                doc.RollerSpeed ?? 0,
                 0,
                 0,
                 ct).ConfigureAwait(false);

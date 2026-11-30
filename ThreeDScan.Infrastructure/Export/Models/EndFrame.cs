@@ -51,6 +51,15 @@ public sealed class EndFrame
     /// <summary>右翼平面；局部 z = Ax + By + C，RMS 為原始歐氏正交距離。</summary>
     public FittedSurface RightSurface { get; init; }
 
+    /// <summary>由獨立近端微調訓練帶估計的翼板支持平面；不改動端部框或遠端幾何擬合。</summary>
+    public FittedSurface? WingSupportLeftSurface { get; init; }
+
+    /// <summary>由獨立近端微調訓練帶估計的右翼支持平面。</summary>
+    public FittedSurface? WingSupportRightSurface { get; init; }
+
+    /// <summary>支持平面實際取樣的來源點索引，必須與所有驗證點互斥。</summary>
+    public int[] WingSupportTrainingIndices { get; init; } = [];
+
     /// <summary>兩翼法線夾角（度）。</summary>
     public double PlaneNormalAngleDegrees { get; init; }
 

@@ -166,7 +166,7 @@ internal static class GeometryFitting
     /// <summary>Reject normal non-angle candidates without throwing during candidate enumeration.</summary>
     internal static bool TryFitWings(ScanVector[] points, int[] rawIndices, double maximumRms,
         out WingFit? result, out string? reason, CancellationToken cancellationToken = default,
-        PlaneFit[]? planeCandidates = null)
+        PlaneFit[]? planeCandidates = null, Func<WingFit, bool>? acceptCandidate = null)
     {
         result = null;
         reason = "未找到兩個有足夠實測翼寬及共同長向範圍的不同板面；單一板面或厚度側邊不能當作角鋼兩翼。";
@@ -239,16 +239,25 @@ internal static class GeometryFitting
             if (Extent(left, cross).Center > Extent(right, cross).Center) (left, right) = (right, left);
             double score = Math.Min(leftWidth, rightWidth) * overlap
                 // A dense broad face must not make a sparsely measured end face
-                // outrank the independently supported second wing.
-                * Math.Min(1, 2 * Math.Sqrt((double)left.Indices.Length * right.Indices.Length) / points.Length)
+                // outrank the independently supported second wing. Use the
+                // harmonic support of both faces: a broad face cannot supply
+                // the measurement evidence missing from its partner.
+                * Math.Min(1, 4d * left.Indices.Length * right.Indices.Length
+                    / ((double)points.Length * (left.Indices.Length + right.Indices.Length)))
                 / (1 + left.Rms + right.Rms);
             if (score <= bestScore) continue;
-            bestScore = score;
-            result = new WingFit
+            var candidate = new WingFit
             {
                 Left = left, Right = right, RidgeOrigin = ridge, LongAxis = axis,
                 CrossAxis = cross, UpAxis = up, NormalAngle = angle, Points = points, RawIndices = rawIndices,
             };
+            if (acceptCandidate is not null && !acceptCandidate(candidate))
+            {
+                Reject(7, "候選板面不支持一致且足夠長的頭尾截面；端面不能當作長向翼板。", support);
+                continue;
+            }
+            bestScore = score;
+            result = candidate;
 
             bool NearRidge(PlaneFit plane)
             {
