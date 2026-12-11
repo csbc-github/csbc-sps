@@ -27,6 +27,22 @@ public static class OrthoViewRenderer
         float drawW=spanH*scale, drawHpx=spanV*scale;
         float offH=(size-drawW)/2, offV=(size-drawHpx)/2;
 
+        if (!OperatingSystem.IsWindows())
+        {
+            // System.Drawing 只支援 Windows；Linux 容器改用無相依的 PortablePng（版面相同，字型為點陣字）
+            var png = new PortablePng(size, size, (0x0d, 0x11, 0x17));
+            png.DrawRect(offH, offV, drawW, drawHpx, (255, 255, 255), alpha: 40);
+            for (int i = 0; i < pts.Length; i++)
+            {
+                int px = (int)((hs[i]-minH)*scale+offH);
+                int py = size - 1 - (int)((vs[i]-minV)*scale+offV);
+                png.SetPixel(px, py, (0x0e, 0xa5, 0xc8));
+            }
+            png.DrawText($"{lH}: {spanH:F1} MM", size/2-40, offV+drawHpx+6, (0xae, 0xb7, 0xbd));
+            png.DrawText($"{lV}: {spanV:F1} MM", Math.Max(2, offH-44), size/2-8, (0xae, 0xb7, 0xbd));
+            return png.ToPng();
+        }
+
         using var bmp = new Bitmap(size, size);
         using var g = Graphics.FromImage(bmp);
         g.Clear(Color.FromArgb(0x0d, 0x11, 0x17));

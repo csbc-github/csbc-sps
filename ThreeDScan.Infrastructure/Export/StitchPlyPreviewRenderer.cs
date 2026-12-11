@@ -43,11 +43,30 @@ public static class StitchPlyPreviewRenderer
         double scale = Math.Min(
             (width - margin * 2) / Math.Max(0.001, maxX - minX),
             (height - margin * 2) / Math.Max(0.001, maxY - minY));
+        int stride = Math.Max(1, points.Length / 250000);
+        if (!OperatingSystem.IsWindows())
+        {
+            // System.Drawing 只支援 Windows；Linux 容器改用無相依的 PortablePng
+            var png = new PlyProcessor.Core.PortablePng(width, height, (255, 255, 255));
+            for (int i = 0; i < points.Length; i += stride)
+            {
+                var p = points[i];
+                png.FillRect(
+                    (float)(margin + (p.X - minX) * scale),
+                    (float)(height - margin - (p.Y - minY) * scale),
+                    1.4f,
+                    1.4f,
+                    (35, 105, 140));
+            }
+
+            png.Save(path);
+            return;
+        }
+
         using var bitmap = new Bitmap(width, height);
         using var graphics = Graphics.FromImage(bitmap);
         graphics.Clear(Color.White);
         using var brush = new SolidBrush(Color.FromArgb(35, 105, 140));
-        int stride = Math.Max(1, points.Length / 250000);
         for (int i = 0; i < points.Length; i += stride)
         {
             var p = points[i];

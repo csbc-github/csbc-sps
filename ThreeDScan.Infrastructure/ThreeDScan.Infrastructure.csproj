@@ -9,6 +9,18 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 
+  <!--
+    Linux 容器建置（k3s）：dotnet publish -p:ThreeDScanLinux=true
+    改目標 net10.0、關 WPF。Keyence LJ-S8 SDK 與 System.Drawing 只有 Windows 能用：
+    面掃描／孔洞／儀器校正的實拍在 Linux 回 SCANNER_SDK_UNAVAILABLE（SurfaceScan:UseExistingPly 回放仍可用），
+    預覽 PNG 改走 PortablePng。Windows 建置不受影響。
+  -->
+  <PropertyGroup Condition="'$(ThreeDScanLinux)' == 'true'">
+    <TargetFramework>net10.0</TargetFramework>
+    <UseWPF>false</UseWPF>
+    <DefineConstants>$(DefineConstants);THREEDSCAN_LINUX</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <Using Include="System.IO" />
   </ItemGroup>

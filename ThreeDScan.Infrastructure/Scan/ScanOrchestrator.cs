@@ -1049,6 +1049,25 @@ public sealed class ScanOrchestrator : IScanOrchestrator
             };
         }
 
+        // Linux 容器版沒有 Keyence SDK。實拍部分拆到 CaptureFromScannerAsync：該方法的區域變數含 Keyence 型別，
+        // 一進方法就會載入 Keyence 組件（Linux 上模組初始化失敗），所以防護必須在呼叫它之前。
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new ScanTaskException(400, "SCANNER_SDK_UNAVAILABLE",
+                "此部署為 Linux 容器版，不含 Keyence 掃描器 SDK，無法實拍；請改用 Windows 主機部署，或設定 SurfaceScan:UseExistingPly 回放既有 PLY。");
+        }
+
+        return await CaptureFromScannerAsync(d, navigator, dest, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>以 Keyence LJ-S8 實拍並寫成 raw PLY（僅 Windows）。</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private async Task<SegmentRawCaptureResult> CaptureFromScannerAsync(
+        TaskDocument d,
+        int? navigator,
+        string dest,
+        CancellationToken ct)
+    {
         if (!_registry.TryGetEndpoint(d.ScannerId, out var endpoint))
         {
             throw new ScanTaskException(400, "CAL_CFG_001", "未知 scannerId。");

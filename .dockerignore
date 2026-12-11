@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+.git/
+.vs/
+tmp/
+output/
+tests/
+docs/
+ThreeDScan/
+ThreeDScan.Lj3DViewHost/
+tools/
+**/*.user
+**/appsettings.*.local.json
