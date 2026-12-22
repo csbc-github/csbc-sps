@@ -1,68 +1,61 @@
-using Microsoft.EntityFrameworkCore;
+using Dapper;
 using ThreeDScan.Domain.Repositories;
-using ThreeDScan.Infrastructure.Repositories.Models;
+using ThreeDScan.Infrastructure.Repositories.Common;
 
 namespace ThreeDScan.Infrastructure.Repositories;
 
-/// <summary>系統鍵值設定資料庫存取。</summary>
+/// <summary>系統鍵值設定資料庫存取（Dapper）。</summary>
 public sealed class SystemConfigRepository : ISystemConfigRepository
 {
-    private readonly ThreeDScanDbContext _db;
+    private const string InsertSql = """
+            INSERT INTO systemconfig (
+                configkey, configvalue, updatedat)
+            VALUES (
+                @ConfigKey, @ConfigValue, @UpdatedAt)
+            """;
 
-    /// <summary>建立系統設定倉儲。</summary>
-    /// <param name="db">資料庫內容。</param>
-    public SystemConfigRepository(ThreeDScanDbContext db)
+    private readonly IDbConnectionFactory _connectionFactory;
+
+    /// <summary>建立倉儲。</summary>
+    /// <param name="connectionFactory">資料庫連線工廠。</param>
+    public SystemConfigRepository(IDbConnectionFactory connectionFactory)
     {
-        _db = db;
+        _connectionFactory = connectionFactory;
     }
 
     /// <inheritdoc />
     public async Task<string?> GetAsync(string key, CancellationToken ct = default)
     {
-        var row = await _db.SystemConfigs
-            .AsNoTracking()
-            .FirstOrDefaultAsync(x => x.ConfigKey == key, ct)
-            .ConfigureAwait(false);
-        return row?.ConfigValue;
+        await using var conn = _connectionFactory.CreateConnection();
+        return await conn.QueryFirstOrDefaultAsync<string>(new CommandDefinition(
+            "SELECT configvalue FROM systemconfig WHERE configkey = @key",
+            new { key },
+            cancellationToken: ct)).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
-    public async Task SetAsync(string key, string value, CancellationToken ct = default)
+    public Task SetAsync(string key, string value, CancellationToken ct = default)
     {
-        var row = await _db.SystemConfigs.FirstOrDefaultAsync(x => x.ConfigKey == key, ct).ConfigureAwait(false);
-        if (row is null)
-        {
-            _db.SystemConfigs.Add(new SystemConfigEntity
-            {
-                ConfigKey = key,
-                ConfigValue = value,
-                UpdatedAt = DateTimeOffset.Now,
-            });
-        }
-        else
-        {
-            row.ConfigValue = value;
-            row.UpdatedAt = DateTimeOffset.Now;
-        }
-
-        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+        return InsertAsync(
+            key,
+            value,
+            " ON CONFLICT (configkey) DO UPDATE SET configvalue = EXCLUDED.configvalue, updatedat = EXCLUDED.updatedat",
+            ct);
     }
 
     /// <inheritdoc />
-    public async Task EnsureMissingAsync(string key, string defaultValue, CancellationToken ct = default)
+    public Task EnsureMissingAsync(string key, string defaultValue, CancellationToken ct = default)
     {
-        var exists = await _db.SystemConfigs.AnyAsync(x => x.ConfigKey == key, ct).ConfigureAwait(false);
-        if (exists)
-        {
-            return;
-        }
+        return InsertAsync(key, defaultValue, " ON CONFLICT (configkey) DO NOTHING", ct);
+    }
 
-        _db.SystemConfigs.Add(new SystemConfigEntity
-        {
-            ConfigKey = key,
-            ConfigValue = defaultValue,
-            UpdatedAt = DateTimeOffset.Now,
-        });
-        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+    /// <summary>新增設定，鍵已存在時依 <paramref name="onConflict"/> 處理。</summary>
+    private async Task InsertAsync(string key, string value, string onConflict, CancellationToken ct)
+    {
+        await using var conn = _connectionFactory.CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(
+            InsertSql + onConflict,
+            new { ConfigKey = key, ConfigValue = value, UpdatedAt = DateTimeOffset.Now },
+            cancellationToken: ct)).ConfigureAwait(false);
     }
 }

@@ -1,35 +1,64 @@
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
-using Microsoft.EntityFrameworkCore;
+using Dapper;
 using Microsoft.Extensions.Configuration;
+using Npgsql;
 using ThreeDScan.Domain.Abstractions;
 using ThreeDScan.Domain.Models;
 using ThreeDScan.Domain.Repositories;
-using ThreeDScan.Infrastructure.Repositories.Models;
+using ThreeDScan.Infrastructure.Repositories.Common;
 
 namespace ThreeDScan.Infrastructure.Repositories;
 
 /// <summary>
-/// 任務儲存：SQL Server 一列 DocumentJson，並原子寫入 ExportRoot/tasks/{id}/task.json。
+/// 任務儲存：PostgreSQL 一列 DocumentJson，並原子寫入 ExportRoot/tasks/{id}/task.json。
 /// </summary>
 /// <remarks>來源：Hank <c>Scan3D.Service.TaskRepository</c>。</remarks>
 public sealed class ScanTaskRepository : IScanTaskRepository
 {
-    private readonly ThreeDScanDbContext _db;
+    private const string InsertSql = """
+            INSERT INTO scantask (
+                taskid, kind, status, phase, scannerid, jobid,
+                documentjson, createdat, updatedat, callbackurl, callbackdelivered, callbackattempts,
+                callbacklasterror, callbacknextattemptat)
+            VALUES (
+                @TaskId, @Kind, @Status, @Phase, @ScannerId, @JobId,
+                @DocumentJson, @CreatedAt, @UpdatedAt, @CallbackUrl, @CallbackDelivered, @CallbackAttempts,
+                @CallbackLastError, @CallbackNextAttemptAt)
+            """;
+
+    private const string OnConflictUpdateSql = """
+
+            ON CONFLICT (taskid) DO UPDATE SET
+                kind = EXCLUDED.kind,
+                status = EXCLUDED.status,
+                phase = EXCLUDED.phase,
+                scannerid = EXCLUDED.scannerid,
+                jobid = EXCLUDED.jobid,
+                documentjson = EXCLUDED.documentjson,
+                createdat = EXCLUDED.createdat,
+                updatedat = EXCLUDED.updatedat,
+                callbackurl = EXCLUDED.callbackurl,
+                callbackdelivered = EXCLUDED.callbackdelivered,
+                callbackattempts = EXCLUDED.callbackattempts,
+                callbacklasterror = EXCLUDED.callbacklasterror,
+                callbacknextattemptat = EXCLUDED.callbacknextattemptat
+            """;
+
+    private readonly IDbConnectionFactory _connectionFactory;
     private readonly ScanTaskGate _gate;
 
     /// <summary>建立任務倉儲。</summary>
-    /// <param name="db">資料庫內容。</param>
+    /// <param name="connectionFactory">資料庫連線工廠。</param>
     /// <param name="gate">跨 scope 寫入鎖。</param>
     /// <param name="storage">ExportRoot。</param>
     /// <param name="configuration">讀 <c>Callback:Mode</c>。</param>
     public ScanTaskRepository(
-        ThreeDScanDbContext db,
+        IDbConnectionFactory connectionFactory,
         ScanTaskGate gate,
         IStorageSettings storage,
         IConfiguration configuration)
     {
-        _db = db;
+        _connectionFactory = connectionFactory;
         _gate = gate;
         var mode = configuration["Callback:Mode"];
         CallbackMode = string.IsNullOrWhiteSpace(mode) ? "Enabled" : mode;
@@ -152,11 +181,10 @@ public sealed class ScanTaskRepository : IScanTaskRepository
     /// <inheritdoc />
     public async Task<IReadOnlyList<string>> TaskIdsAsync(CancellationToken ct = default)
     {
-        return await _db.ScanTasks
-            .AsNoTracking()
-            .Select(x => x.TaskId)
-            .ToListAsync(ct)
-            .ConfigureAwait(false);
+        await using var conn = _connectionFactory.CreateConnection();
+        var ids = await conn.QueryAsync<string>(
+            new CommandDefinition("SELECT taskid FROM scantask", cancellationToken: ct)).ConfigureAwait(false);
+        return ids.AsList();
     }
 
     /// <inheritdoc />
@@ -164,18 +192,17 @@ public sealed class ScanTaskRepository : IScanTaskRepository
     {
         try
         {
-            return await _db.ScanTasks
-                .AsNoTracking()
-                .Where(x => x.Status != "Completed" && x.Status != "Failed" && x.Status != "Aborted")
-                .Select(x => x.TaskId)
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
+            await using var conn = _connectionFactory.CreateConnection();
+            var ids = await conn.QueryAsync<string>(new CommandDefinition(
+                "SELECT taskid FROM scantask WHERE status NOT IN ('Completed', 'Failed', 'Aborted')",
+                cancellationToken: ct)).ConfigureAwait(false);
+            return ids.AsList();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return Array.Empty<string>();
         }
-        catch (SqlException) when (ct.IsCancellationRequested)
+        catch (NpgsqlException) when (ct.IsCancellationRequested)
         {
             return Array.Empty<string>();
         }
@@ -275,7 +302,11 @@ public sealed class ScanTaskRepository : IScanTaskRepository
             return true;
         }
 
-        return await _db.ScanTasks.AsNoTracking().AnyAsync(x => x.TaskId == id, ct).ConfigureAwait(false);
+        await using var conn = _connectionFactory.CreateConnection();
+        return await conn.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS (SELECT 1 FROM scantask WHERE taskid = @id)",
+            new { id },
+            cancellationToken: ct)).ConfigureAwait(false);
     }
 
     /// <summary>優先讀 task.json，沒有再讀 DocumentJson。</summary>
@@ -288,37 +319,49 @@ public sealed class ScanTaskRepository : IScanTaskRepository
             return JsonSerializer.Deserialize<TaskDocument>(text, JsonDefaults.Options);
         }
 
-        var row = await _db.ScanTasks.AsNoTracking().FirstOrDefaultAsync(x => x.TaskId == id, ct).ConfigureAwait(false);
-        if (row is null)
+        await using var conn = _connectionFactory.CreateConnection();
+        var json = await conn.QueryFirstOrDefaultAsync<string>(new CommandDefinition(
+            "SELECT documentjson FROM scantask WHERE taskid = @id",
+            new { id },
+            cancellationToken: ct)).ConfigureAwait(false);
+        if (json is null)
         {
             return null;
         }
 
-        return JsonSerializer.Deserialize<TaskDocument>(row.DocumentJson, JsonDefaults.Options);
+        return JsonSerializer.Deserialize<TaskDocument>(json, JsonDefaults.Options);
     }
 
     /// <summary>寫入 DB 與原子 task.json。</summary>
     private async Task PersistUnlockedAsync(TaskDocument doc, bool insert, CancellationToken ct)
     {
         var json = JsonSerializer.Serialize(doc, JsonDefaults.Options);
-        if (insert)
+        var row = new
         {
-            _db.ScanTasks.Add(MapEntity(doc, json));
-        }
-        else
+            doc.TaskId,
+            doc.Kind,
+            doc.Status,
+            doc.Phase,
+            doc.ScannerId,
+            doc.JobId,
+            DocumentJson = json,
+            doc.CreatedAt,
+            doc.UpdatedAt,
+            doc.CallbackUrl,
+            doc.CallbackDelivered,
+            doc.CallbackAttempts,
+            doc.CallbackLastError,
+            doc.CallbackNextAttemptAt,
+        };
+        await using (var conn = _connectionFactory.CreateConnection())
         {
-            var row = await _db.ScanTasks.FirstOrDefaultAsync(x => x.TaskId == doc.TaskId, ct).ConfigureAwait(false);
-            if (row is null)
-            {
-                _db.ScanTasks.Add(MapEntity(doc, json));
-            }
-            else
-            {
-                ApplyEntity(row, doc, json);
-            }
+            // 新建時主鍵重複要拋錯；更新時若列不存在（只有 task.json）則補建。
+            await conn.ExecuteAsync(new CommandDefinition(
+                insert ? InsertSql : InsertSql + OnConflictUpdateSql,
+                row,
+                cancellationToken: ct)).ConfigureAwait(false);
         }
 
-        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
         await WriteAtomicAsync(TaskPath(doc.TaskId), json).ConfigureAwait(false);
     }
 
@@ -358,32 +401,5 @@ public sealed class ScanTaskRepository : IScanTaskRepository
                 File.Delete(temp);
             }
         }
-    }
-
-    /// <summary>新建列。</summary>
-    private static ScanTaskEntity MapEntity(TaskDocument doc, string json)
-    {
-        var row = new ScanTaskEntity();
-        ApplyEntity(row, doc, json);
-        return row;
-    }
-
-    /// <summary>同步索引欄與 DocumentJson。</summary>
-    private static void ApplyEntity(ScanTaskEntity row, TaskDocument doc, string json)
-    {
-        row.TaskId = doc.TaskId;
-        row.Kind = doc.Kind;
-        row.Status = doc.Status;
-        row.Phase = doc.Phase;
-        row.ScannerId = doc.ScannerId;
-        row.JobId = doc.JobId;
-        row.DocumentJson = json;
-        row.CreatedAt = doc.CreatedAt;
-        row.UpdatedAt = doc.UpdatedAt;
-        row.CallbackUrl = doc.CallbackUrl;
-        row.CallbackDelivered = doc.CallbackDelivered;
-        row.CallbackAttempts = doc.CallbackAttempts;
-        row.CallbackLastError = doc.CallbackLastError;
-        row.CallbackNextAttemptAt = doc.CallbackNextAttemptAt;
     }
 }

@@ -1,40 +1,29 @@
-using Microsoft.EntityFrameworkCore;
+using Dapper;
 using ThreeDScan.Domain.Models;
 using ThreeDScan.Domain.Repositories;
-using ThreeDScan.Infrastructure.Repositories.Models;
+using ThreeDScan.Infrastructure.Repositories.Common;
 
 namespace ThreeDScan.Infrastructure.Repositories;
 
-/// <summary>滾輪校正基準存於 RollerCalibration。</summary>
+/// <summary>滾輪校正基準資料庫存取（Dapper）。對應表 <c>rollercalibration</c>。</summary>
 public sealed class RollerCalibrationRepository : IRollerCalibrationRepository
 {
-    private readonly ThreeDScanDbContext _db;
+    private readonly IDbConnectionFactory _connectionFactory;
 
-    /// <summary>建立滾輪校正儲存庫。</summary>
-    public RollerCalibrationRepository(ThreeDScanDbContext db)
+    /// <summary>建立倉儲。</summary>
+    /// <param name="connectionFactory">資料庫連線工廠。</param>
+    public RollerCalibrationRepository(IDbConnectionFactory connectionFactory)
     {
-        _db = db;
+        _connectionFactory = connectionFactory;
     }
 
     /// <inheritdoc />
     public async Task<RollerBaselineRecord?> GetAsync(string scannerId, CancellationToken ct = default)
     {
-        var id = scannerId.Trim();
-        var row = await _db.RollerCalibrations
-            .AsNoTracking()
-            .FirstOrDefaultAsync(x => x.ScannerId == id, ct)
-            .ConfigureAwait(false);
-        if (row is null)
-        {
-            return null;
-        }
-
-        return new RollerBaselineRecord
-        {
-            ScannerId = row.ScannerId,
-            ZDistance = row.ZDistance,
-            CalibratedAt = row.CalibratedAt,
-            TraceId = row.TraceId,
-        };
+        await using var conn = _connectionFactory.CreateConnection();
+        return await conn.QueryFirstOrDefaultAsync<RollerBaselineRecord>(new CommandDefinition(
+            "SELECT scannerid, zdistance, calibratedat, traceid FROM rollercalibration WHERE scannerid = @scannerId",
+            new { scannerId = scannerId.Trim() },
+            cancellationToken: ct)).ConfigureAwait(false);
     }
 }

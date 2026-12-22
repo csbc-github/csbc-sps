@@ -1,112 +1,88 @@
-using Microsoft.EntityFrameworkCore;
-using ThreeDScan.Domain.Repositories;
+using Dapper;
 using ThreeDScan.Domain.Models;
-using ThreeDScan.Infrastructure.Repositories.Models;
+using ThreeDScan.Domain.Repositories;
+using ThreeDScan.Infrastructure.Repositories.Common;
 
 namespace ThreeDScan.Infrastructure.Repositories;
 
-/// <summary>UC-01 兩次拍攝任務資料庫存取。</summary>
+/// <summary>UC-01 兩次拍攝任務資料庫存取（Dapper）。</summary>
 public sealed class InstrumentCalibrationTaskRepository : IInstrumentCalibrationTaskRepository
 {
-    private readonly ThreeDScanDbContext _db;
+    private const string InsertSql = """
+            INSERT INTO instrumentcalibrationtask (
+                taskid, scannerid, status, createdat, updatedat, expiresat,
+                expectedx, expectedy, expectedz, ballcount, scannertofloorz, actualx,
+                actualy, rmse, framejson, traceidseq1)
+            VALUES (
+                @TaskId, @ScannerId, @Status, @CreatedAt, @UpdatedAt, @ExpiresAt,
+                @ExpectedX, @ExpectedY, @ExpectedZ, @BallCount, @ScannerToFloorZ, @ActualX,
+                @ActualY, @Rmse, @FrameJson, @TraceIdSeq1)
+            """;
 
-    /// <summary>建立儀器校正任務資料庫存取。</summary>
-    public InstrumentCalibrationTaskRepository(ThreeDScanDbContext db)
+    private const string SelectSql = """
+            SELECT taskid, scannerid, status, createdat, updatedat, expiresat,
+                   expectedx, expectedy, expectedz, ballcount, scannertofloorz, actualx,
+                   actualy, rmse, framejson, traceidseq1
+            FROM instrumentcalibrationtask
+            """;
+
+    private readonly IDbConnectionFactory _connectionFactory;
+
+    /// <summary>建立倉儲。</summary>
+    /// <param name="connectionFactory">資料庫連線工廠。</param>
+    public InstrumentCalibrationTaskRepository(IDbConnectionFactory connectionFactory)
     {
-        _db = db;
+        _connectionFactory = connectionFactory;
     }
 
     /// <inheritdoc />
     public async Task CreateAsync(InstrumentCalibrationTaskRecord task, CancellationToken ct = default)
     {
-        _db.InstrumentCalibrationTasks.Add(new InstrumentCalibrationTaskEntity
-        {
-            TaskId = task.TaskId,
-            ScannerId = task.ScannerId,
-            Status = task.Status,
-            CreatedAt = task.CreatedAt,
-            UpdatedAt = task.UpdatedAt,
-            ExpiresAt = task.ExpiresAt,
-            ExpectedX = task.ExpectedX,
-            ExpectedY = task.ExpectedY,
-            ExpectedZ = task.ExpectedZ,
-            BallCount = task.BallCount,
-            ScannerToFloorZ = task.ScannerToFloorZ,
-            ActualX = task.ActualX,
-            ActualY = task.ActualY,
-            Rmse = task.Rmse,
-            FrameJson = task.FrameJson,
-            TraceIdSeq1 = task.TraceIdSeq1,
-        });
-        await _db.SaveChangesAsync(ct);
+        await using var conn = _connectionFactory.CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(InsertSql, task, cancellationToken: ct)).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<InstrumentCalibrationTaskRecord?> GetAsync(string taskId, CancellationToken ct = default)
     {
-        var row = await _db.InstrumentCalibrationTasks
-            .AsNoTracking()
-            .FirstOrDefaultAsync(x => x.TaskId == taskId, ct);
-        return row is null ? null : Map(row);
+        await using var conn = _connectionFactory.CreateConnection();
+        return await conn.QueryFirstOrDefaultAsync<InstrumentCalibrationTaskRecord>(new CommandDefinition(
+            SelectSql + " WHERE taskid = @taskId",
+            new { taskId },
+            cancellationToken: ct)).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<InstrumentCalibrationTaskRecord>> ListPendingAsync(
         CancellationToken ct = default)
     {
-        var rows = await _db.InstrumentCalibrationTasks
-            .AsNoTracking()
-            .Where(x => x.Status == InstrumentCalibrationTaskRecord.StatusPending)
-            .ToListAsync(ct);
-        return rows.Select(Map).ToList();
+        await using var conn = _connectionFactory.CreateConnection();
+        var rows = await conn.QueryAsync<InstrumentCalibrationTaskRecord>(new CommandDefinition(
+            SelectSql + " WHERE status = @status",
+            new { status = InstrumentCalibrationTaskRecord.StatusPending },
+            cancellationToken: ct)).ConfigureAwait(false);
+        return rows.AsList();
     }
 
     /// <inheritdoc />
-    public async Task CompleteAsync(string taskId, CancellationToken ct = default)
+    public Task CompleteAsync(string taskId, CancellationToken ct = default)
     {
-        var row = await _db.InstrumentCalibrationTasks.FirstOrDefaultAsync(x => x.TaskId == taskId, ct);
-        if (row is null)
-            return;
-
-        row.Status = InstrumentCalibrationTaskRecord.StatusCompleted;
-        row.UpdatedAt = DateTimeOffset.Now;
-        await _db.SaveChangesAsync(ct);
+        return SetStatusAsync(taskId, InstrumentCalibrationTaskRecord.StatusCompleted, ct);
     }
 
     /// <inheritdoc />
-    public async Task ExpireAsync(string taskId, CancellationToken ct = default)
+    public Task ExpireAsync(string taskId, CancellationToken ct = default)
     {
-        var row = await _db.InstrumentCalibrationTasks.FirstOrDefaultAsync(x => x.TaskId == taskId, ct);
-        if (row is null)
-        {
-            return;
-        }
-
-        row.Status = InstrumentCalibrationTaskRecord.StatusExpired;
-        row.UpdatedAt = DateTimeOffset.Now;
-        await _db.SaveChangesAsync(ct);
+        return SetStatusAsync(taskId, InstrumentCalibrationTaskRecord.StatusExpired, ct);
     }
 
-    private static InstrumentCalibrationTaskRecord Map(InstrumentCalibrationTaskEntity row)
+    /// <summary>更新狀態；任務不存在時不動作。</summary>
+    private async Task SetStatusAsync(string taskId, string status, CancellationToken ct)
     {
-        return new()
-        {
-            TaskId = row.TaskId,
-            ScannerId = row.ScannerId,
-            Status = row.Status,
-            CreatedAt = row.CreatedAt,
-            UpdatedAt = row.UpdatedAt,
-            ExpiresAt = row.ExpiresAt,
-            ExpectedX = row.ExpectedX,
-            ExpectedY = row.ExpectedY,
-            ExpectedZ = row.ExpectedZ,
-            BallCount = row.BallCount,
-            ScannerToFloorZ = row.ScannerToFloorZ,
-            ActualX = row.ActualX,
-            ActualY = row.ActualY,
-            Rmse = row.Rmse,
-            FrameJson = row.FrameJson,
-            TraceIdSeq1 = row.TraceIdSeq1,
-        };
+        await using var conn = _connectionFactory.CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(
+            "UPDATE instrumentcalibrationtask SET status = @status, updatedat = @updatedAt WHERE taskid = @taskId",
+            new { taskId, status, updatedAt = DateTimeOffset.Now },
+            cancellationToken: ct)).ConfigureAwait(false);
     }
 }

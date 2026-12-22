@@ -1,35 +1,35 @@
-using ThreeDScan.Domain.Repositories;
+using Dapper;
 using ThreeDScan.Domain.Models;
-using ThreeDScan.Infrastructure.Repositories.Models;
+using ThreeDScan.Domain.Repositories;
+using ThreeDScan.Infrastructure.Repositories.Common;
 
 namespace ThreeDScan.Infrastructure.Repositories;
 
-/// <summary>操作稽核日誌資料庫存取（EF Core）。</summary>
+/// <summary>操作稽核日誌資料庫存取（Dapper）。只 INSERT。</summary>
 public sealed class OperationLogRepository : IOperationLogRepository
 {
-    private readonly ThreeDScanDbContext _db;
+    private const string InsertSql = """
+            INSERT INTO operationlog (
+                timestamp, traceid, clientid, operator, action, target,
+                result, errorcode, detail)
+            VALUES (
+                @Timestamp, @TraceId, @ClientId, @Operator, @Action, @Target,
+                @Result, @ErrorCode, @Detail)
+            """;
 
-    /// <summary>建立操作紀錄資料庫存取。</summary>
-    public OperationLogRepository(ThreeDScanDbContext db)
+    private readonly IDbConnectionFactory _connectionFactory;
+
+    /// <summary>建立倉儲。</summary>
+    /// <param name="connectionFactory">資料庫連線工廠。</param>
+    public OperationLogRepository(IDbConnectionFactory connectionFactory)
     {
-        _db = db;
+        _connectionFactory = connectionFactory;
     }
 
     /// <inheritdoc />
     public async Task AppendAsync(OperationLogEntry entry, CancellationToken ct = default)
     {
-        _db.OperationLogs.Add(new OperationLogEntity
-        {
-            Timestamp = entry.Timestamp,
-            TraceId = entry.TraceId,
-            ClientId = entry.ClientId,
-            Operator = entry.Operator,
-            Action = entry.Action,
-            Target = entry.Target,
-            Result = entry.Result,
-            ErrorCode = entry.ErrorCode,
-            Detail = entry.Detail,
-        });
-        await _db.SaveChangesAsync(ct);
+        await using var conn = _connectionFactory.CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(InsertSql, entry, cancellationToken: ct)).ConfigureAwait(false);
     }
 }

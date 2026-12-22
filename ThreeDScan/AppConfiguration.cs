@@ -15,6 +15,9 @@ internal static class AppConfiguration
         builder.AddJsonFile("appsettings.Development.json", optional: true, reloadOnChange: true);
 #endif
 
+        // 資料庫密碼等機密以環境變數提供（例如 ConnectionStrings__ThreeDScan），優先於 appsettings。
+        builder.AddEnvironmentVariables();
+
         return builder.Build();
     }
 }

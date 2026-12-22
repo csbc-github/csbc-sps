@@ -88,7 +88,7 @@ internal static class EncoderSimulationChecks
         {
             string json = JsonSerializer.Serialize(new
             {
-                ConnectionStrings = new { ThreeDScan = "Server=(local);Database=RegressionNeverOpened;Integrated Security=true;TrustServerCertificate=true" },
+                ConnectionStrings = new { ThreeDScan = "Host=localhost;Database=regression_never_opened;Username=none" },
                 LineScan = new { EncoderSimulation = new { Enabled = enabled, ForwardSpeedMmPerSec = 73.5 } }
             });
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));

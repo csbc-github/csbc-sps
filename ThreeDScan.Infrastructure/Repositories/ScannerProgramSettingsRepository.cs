@@ -1,31 +1,59 @@
 using System.Security.Cryptography;
-using Microsoft.EntityFrameworkCore;
+using Dapper;
 using ThreeDScan.Domain.Repositories;
-using ThreeDScan.Infrastructure.Repositories.Models;
+using ThreeDScan.Infrastructure.Repositories.Common;
 
 namespace ThreeDScan.Infrastructure.Repositories;
 
-/// <summary>掃描器拍攝參數 Blob 與歷程資料庫存取（EF Core）。</summary>
+/// <summary>掃描器拍攝參數 Blob 與歷程資料庫存取（Dapper）。</summary>
 public sealed class ScannerProgramSettingsRepository : IScannerProgramSettingsRepository
 {
-    private readonly ThreeDScanDbContext _db;
+    private const string InsertHistorySql = """
+            INSERT INTO scannerprogramsettingshistory (
+                scannerid, programno, settingsblob, settingshash, savedat, updatedby,
+                traceid, source)
+            VALUES (
+                @ScannerId, @ProgramNo, @SettingsBlob, @SettingsHash, @UpdatedAt, @UpdatedBy,
+                @TraceId, @Source)
+            """;
 
-    /// <summary>建立拍攝參數資料庫存取。</summary>
-    public ScannerProgramSettingsRepository(ThreeDScanDbContext db)
+    private const string UpsertSql = """
+            INSERT INTO scannerprogramsettings (
+                scannerid, programno, settingsblob, settingshash, updatedat, updatedby,
+                traceid, source)
+            VALUES (
+                @ScannerId, @ProgramNo, @SettingsBlob, @SettingsHash, @UpdatedAt, @UpdatedBy,
+                @TraceId, @Source)
+            ON CONFLICT (scannerid, programno) DO UPDATE SET
+                settingsblob = EXCLUDED.settingsblob,
+                settingshash = EXCLUDED.settingshash,
+                updatedat = EXCLUDED.updatedat,
+                updatedby = EXCLUDED.updatedby,
+                traceid = EXCLUDED.traceid,
+                source = EXCLUDED.source
+            """;
+
+    private readonly IDbConnectionFactory _connectionFactory;
+
+    /// <summary>建立倉儲。</summary>
+    /// <param name="connectionFactory">資料庫連線工廠。</param>
+    public ScannerProgramSettingsRepository(IDbConnectionFactory connectionFactory)
     {
-        _db = db;
+        _connectionFactory = connectionFactory;
     }
 
     /// <inheritdoc />
     public async Task<byte[]?> GetBlobAsync(string scannerId, byte programNo, CancellationToken ct = default)
     {
-        var row = await _db.ScannerProgramSettings
-            .AsNoTracking()
-            .FirstOrDefaultAsync(x => x.ScannerId == scannerId && x.ProgramNo == programNo, ct);
-        return row?.SettingsBlob;
+        await using var conn = _connectionFactory.CreateConnection();
+        return await conn.QueryFirstOrDefaultAsync<byte[]>(new CommandDefinition(
+            "SELECT settingsblob FROM scannerprogramsettings WHERE scannerid = @scannerId AND programno = @programNo",
+            new { scannerId, programNo },
+            cancellationToken: ct)).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
+    /// <remarks>歷程與目前值在同一個交易寫入。</remarks>
     public async Task UpsertWithHistoryAsync(
         string scannerId,
         byte programNo,
@@ -35,48 +63,23 @@ public sealed class ScannerProgramSettingsRepository : IScannerProgramSettingsRe
         string traceId,
         CancellationToken ct = default)
     {
-        var hash = SHA256.HashData(settingsBlob);
-        var now = DateTimeOffset.Now;
-
-        _db.ScannerProgramSettingsHistory.Add(new ScannerProgramSettingsHistoryEntity
+        var row = new
         {
             ScannerId = scannerId,
             ProgramNo = programNo,
             SettingsBlob = settingsBlob,
-            SettingsHash = hash,
-            SavedAt = now,
+            SettingsHash = SHA256.HashData(settingsBlob),
+            UpdatedAt = DateTimeOffset.Now,
             UpdatedBy = updatedBy,
             TraceId = traceId,
             Source = source,
-        });
+        };
 
-        var existing = await _db.ScannerProgramSettings
-            .FirstOrDefaultAsync(x => x.ScannerId == scannerId && x.ProgramNo == programNo, ct);
-
-        if (existing is null)
-        {
-            _db.ScannerProgramSettings.Add(new ScannerProgramSettingsEntity
-            {
-                ScannerId = scannerId,
-                ProgramNo = programNo,
-                SettingsBlob = settingsBlob,
-                SettingsHash = hash,
-                UpdatedAt = now,
-                UpdatedBy = updatedBy,
-                TraceId = traceId,
-                Source = source,
-            });
-        }
-        else
-        {
-            existing.SettingsBlob = settingsBlob;
-            existing.SettingsHash = hash;
-            existing.UpdatedAt = now;
-            existing.UpdatedBy = updatedBy;
-            existing.TraceId = traceId;
-            existing.Source = source;
-        }
-
-        await _db.SaveChangesAsync(ct);
+        await using var conn = _connectionFactory.CreateConnection();
+        await conn.OpenAsync(ct).ConfigureAwait(false);
+        await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await conn.ExecuteAsync(new CommandDefinition(InsertHistorySql, row, tx, cancellationToken: ct)).ConfigureAwait(false);
+        await conn.ExecuteAsync(new CommandDefinition(UpsertSql, row, tx, cancellationToken: ct)).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 }

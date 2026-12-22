@@ -1,46 +1,38 @@
+using Dapper;
 using ThreeDScan.Domain.Models;
 using ThreeDScan.Domain.Repositories;
-using ThreeDScan.Infrastructure.Repositories.Models;
+using ThreeDScan.Infrastructure.Repositories.Common;
 
 namespace ThreeDScan.Infrastructure.Repositories;
 
-/// <summary>掃描 API 呼叫紀錄資料庫存取（EF Core）。只 INSERT。</summary>
+/// <summary>掃描 API 呼叫紀錄資料庫存取（Dapper）。只 INSERT。</summary>
 public sealed class ScanCallLogRepository : IScanCallLogRepository
 {
-    private readonly ThreeDScanDbContext _db;
+    private const string InsertSql = """
+            INSERT INTO scancalllog (
+                timestamp, traceid, action, scannerid, jobid, taskid,
+                seq, success, errorcode, errormessage, requestjson, responsejson,
+                pointcloudpath, pointcloudsha256, zippath, zipsha256)
+            VALUES (
+                @Timestamp, @TraceId, @Action, @ScannerId, @JobId, @TaskId,
+                @Seq, @Success, @ErrorCode, @ErrorMessage, @RequestJson, @ResponseJson,
+                @PointCloudPath, @PointCloudSha256, @ZipPath, @ZipSha256)
+            """;
 
-    /// <summary>
-    /// 建立倉儲。
-    /// </summary>
-    /// <param name="db">ThreeDScan 資料庫內容。</param>
-    public ScanCallLogRepository(ThreeDScanDbContext db)
+    private readonly IDbConnectionFactory _connectionFactory;
+
+    /// <summary>建立倉儲。</summary>
+    /// <param name="connectionFactory">資料庫連線工廠。</param>
+    public ScanCallLogRepository(IDbConnectionFactory connectionFactory)
     {
-        _db = db;
+        _connectionFactory = connectionFactory;
     }
 
     /// <inheritdoc />
     /// <remarks>不更新既有列。</remarks>
     public async Task AppendAsync(ScanCallLogRecord record, CancellationToken ct = default)
     {
-        _db.ScanCallLogs.Add(new ScanCallLogEntity
-        {
-            Timestamp = record.Timestamp,
-            TraceId = record.TraceId,
-            Action = record.Action,
-            ScannerId = record.ScannerId,
-            JobId = record.JobId,
-            TaskId = record.TaskId,
-            Seq = record.Seq,
-            Success = record.Success,
-            ErrorCode = record.ErrorCode,
-            ErrorMessage = record.ErrorMessage,
-            RequestJson = record.RequestJson,
-            ResponseJson = record.ResponseJson,
-            PointCloudPath = record.PointCloudPath,
-            PointCloudSha256 = record.PointCloudSha256,
-            ZipPath = record.ZipPath,
-            ZipSha256 = record.ZipSha256,
-        });
-        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+        await using var conn = _connectionFactory.CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(InsertSql, record, cancellationToken: ct)).ConfigureAwait(false);
     }
 }

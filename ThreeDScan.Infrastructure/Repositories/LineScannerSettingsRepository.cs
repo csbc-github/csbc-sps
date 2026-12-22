@@ -1,78 +1,75 @@
-using Microsoft.EntityFrameworkCore;
+using Dapper;
 using ThreeDScan.Domain.Models;
 using ThreeDScan.Domain.Repositories;
-using ThreeDScan.Infrastructure.Repositories.Models;
+using ThreeDScan.Infrastructure.Repositories.Common;
 
 namespace ThreeDScan.Infrastructure.Repositories;
 
-/// <summary>線掃描器兩點與 ROI 的 EF 實作。</summary>
+/// <summary>線掃描器兩點與 ROI 資料庫存取（Dapper）。</summary>
 public sealed class LineScannerSettingsRepository : ILineScannerSettingsRepository
 {
-    private readonly ThreeDScanDbContext _db;
+    private const string UpsertSql = """
+            INSERT INTO linescannersettings (
+                scannerid, calibrationfirstx, calibrationfirsty, calibrationsecondx, calibrationsecondy, roixmin,
+                roixmax, roiymin, roiymax, updatedat, traceid)
+            VALUES (
+                @ScannerId, @CalibrationFirstX, @CalibrationFirstY, @CalibrationSecondX, @CalibrationSecondY, @RoiXMin,
+                @RoiXMax, @RoiYMin, @RoiYMax, @UpdatedAt, @TraceId)
+            ON CONFLICT (scannerid) DO UPDATE SET
+                calibrationfirstx = EXCLUDED.calibrationfirstx,
+                calibrationfirsty = EXCLUDED.calibrationfirsty,
+                calibrationsecondx = EXCLUDED.calibrationsecondx,
+                calibrationsecondy = EXCLUDED.calibrationsecondy,
+                roixmin = EXCLUDED.roixmin,
+                roixmax = EXCLUDED.roixmax,
+                roiymin = EXCLUDED.roiymin,
+                roiymax = EXCLUDED.roiymax,
+                updatedat = EXCLUDED.updatedat,
+                traceid = EXCLUDED.traceid
+            """;
 
-    /// <summary>建立儲存庫。</summary>
-    public LineScannerSettingsRepository(ThreeDScanDbContext db)
+    private const string SelectSql = """
+            SELECT scannerid, calibrationfirstx, calibrationfirsty, calibrationsecondx, calibrationsecondy, roixmin,
+                   roixmax, roiymin, roiymax, updatedat, traceid
+            FROM linescannersettings
+            WHERE scannerid = @scannerId
+            """;
+
+    private readonly IDbConnectionFactory _connectionFactory;
+
+    /// <summary>建立倉儲。</summary>
+    /// <param name="connectionFactory">資料庫連線工廠。</param>
+    public LineScannerSettingsRepository(IDbConnectionFactory connectionFactory)
     {
-        _db = db;
+        _connectionFactory = connectionFactory;
     }
 
     /// <inheritdoc />
     public async Task<LineScannerSettingsRecord?> GetAsync(string scannerId, CancellationToken ct = default)
     {
-        var id = scannerId.Trim();
-        var row = await _db.LineScannerSettings
-            .AsNoTracking()
-            .FirstOrDefaultAsync(x => x.ScannerId == id, ct)
-            .ConfigureAwait(false);
-        if (row is null)
-        {
-            return null;
-        }
-
-        return ToRecord(row);
+        await using var conn = _connectionFactory.CreateConnection();
+        return await conn.QueryFirstOrDefaultAsync<LineScannerSettingsRecord>(
+            new CommandDefinition(SelectSql, new { scannerId = scannerId.Trim() }, cancellationToken: ct)).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task SaveAsync(LineScannerSettingsRecord record, CancellationToken ct = default)
     {
-        var id = record.ScannerId.Trim();
-        var row = await _db.LineScannerSettings
-            .FirstOrDefaultAsync(x => x.ScannerId == id, ct)
-            .ConfigureAwait(false);
-        if (row is null)
+        var row = new
         {
-            row = new LineScannerSettingsEntity { ScannerId = id };
-            _db.LineScannerSettings.Add(row);
-        }
-
-        row.CalibrationFirstX = record.CalibrationFirstX;
-        row.CalibrationFirstY = record.CalibrationFirstY;
-        row.CalibrationSecondX = record.CalibrationSecondX;
-        row.CalibrationSecondY = record.CalibrationSecondY;
-        row.RoiXMin = record.RoiXMin;
-        row.RoiXMax = record.RoiXMax;
-        row.RoiYMin = record.RoiYMin;
-        row.RoiYMax = record.RoiYMax;
-        row.UpdatedAt = record.UpdatedAt;
-        row.TraceId = record.TraceId;
-        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
-    }
-
-    private static LineScannerSettingsRecord ToRecord(LineScannerSettingsEntity row)
-    {
-        return new LineScannerSettingsRecord
-        {
-            ScannerId = row.ScannerId,
-            CalibrationFirstX = row.CalibrationFirstX,
-            CalibrationFirstY = row.CalibrationFirstY,
-            CalibrationSecondX = row.CalibrationSecondX,
-            CalibrationSecondY = row.CalibrationSecondY,
-            RoiXMin = row.RoiXMin,
-            RoiXMax = row.RoiXMax,
-            RoiYMin = row.RoiYMin,
-            RoiYMax = row.RoiYMax,
-            UpdatedAt = row.UpdatedAt,
-            TraceId = row.TraceId,
+            ScannerId = record.ScannerId.Trim(),
+            record.CalibrationFirstX,
+            record.CalibrationFirstY,
+            record.CalibrationSecondX,
+            record.CalibrationSecondY,
+            record.RoiXMin,
+            record.RoiXMax,
+            record.RoiYMin,
+            record.RoiYMax,
+            record.UpdatedAt,
+            record.TraceId,
         };
+        await using var conn = _connectionFactory.CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(UpsertSql, row, cancellationToken: ct)).ConfigureAwait(false);
     }
 }

@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -12,6 +11,7 @@ using ThreeDScan.Infrastructure.Export;
 using ThreeDScan.Infrastructure.LineScan;
 using ThreeDScan.Infrastructure.Measure;
 using ThreeDScan.Infrastructure.Repositories;
+using ThreeDScan.Infrastructure.Repositories.Common;
 using ThreeDScan.Infrastructure.Scan;
 using ThreeDScan.Infrastructure.Scanners;
 
@@ -51,8 +51,7 @@ public static class DependencyInjection
             ?? configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("ConnectionStrings:ThreeDScan or DefaultConnection is required.");
 
-        services.AddDbContext<ThreeDScanDbContext>(options =>
-            options.UseSqlServer(connectionString));
+        services.AddSingleton<IDbConnectionFactory>(new NpgsqlConnectionFactory(connectionString));
 
         services.AddSingleton<SystemRuntimeConfig>();
         services.AddSingleton<ISystemRuntimeConfig>(sp => sp.GetRequiredService<SystemRuntimeConfig>());

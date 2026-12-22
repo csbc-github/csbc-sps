@@ -1,120 +1,76 @@
-using Microsoft.EntityFrameworkCore;
-using ThreeDScan.Domain.Repositories;
+using Dapper;
 using ThreeDScan.Domain.Models;
-using ThreeDScan.Infrastructure.Repositories.Models;
+using ThreeDScan.Domain.Repositories;
+using ThreeDScan.Infrastructure.Repositories.Common;
 
 namespace ThreeDScan.Infrastructure.Repositories;
 
-/// <summary>ScannerConfig 資料庫存取（EF Core）。</summary>
+/// <summary>ScannerConfig 資料庫存取（Dapper）。</summary>
 public sealed class ScannerConfigRepository : IScannerConfigRepository
 {
-    private readonly ThreeDScanDbContext _db;
+    // 量測參數（expectedballdiameter 以下）傳入 null 時保留原值。
+    private const string UpsertSql = """
+            INSERT INTO scannerconfig (
+                scannerid, refpatternx, refpatterny, refspherex, refspherey, contentsfolder,
+                updatedat, updatedby, traceid, expectedballdiameter, diametertolerance, maxdiametererror,
+                ballcount, datumplaneenabled, datumplanecenterx, datumplanecentery, datumplanewidth, datumplaneheight,
+                datumplaneangle)
+            VALUES (
+                @ScannerId, @RefPatternX, @RefPatternY, @RefSphereX, @RefSphereY, @ContentsFolder,
+                @UpdatedAt, @UpdatedBy, @TraceId, @ExpectedBallDiameter, @DiameterTolerance, @MaxDiameterError,
+                @BallCount, @DatumPlaneEnabled, @DatumPlaneCenterX, @DatumPlaneCenterY, @DatumPlaneWidth, @DatumPlaneHeight,
+                @DatumPlaneAngle)
+            ON CONFLICT (scannerid) DO UPDATE SET
+                refpatternx = EXCLUDED.refpatternx,
+                refpatterny = EXCLUDED.refpatterny,
+                refspherex = EXCLUDED.refspherex,
+                refspherey = EXCLUDED.refspherey,
+                contentsfolder = EXCLUDED.contentsfolder,
+                updatedat = EXCLUDED.updatedat,
+                updatedby = EXCLUDED.updatedby,
+                traceid = EXCLUDED.traceid,
+                expectedballdiameter = COALESCE(EXCLUDED.expectedballdiameter, scannerconfig.expectedballdiameter),
+                diametertolerance = COALESCE(EXCLUDED.diametertolerance, scannerconfig.diametertolerance),
+                maxdiametererror = COALESCE(EXCLUDED.maxdiametererror, scannerconfig.maxdiametererror),
+                ballcount = COALESCE(EXCLUDED.ballcount, scannerconfig.ballcount),
+                datumplaneenabled = COALESCE(EXCLUDED.datumplaneenabled, scannerconfig.datumplaneenabled),
+                datumplanecenterx = COALESCE(EXCLUDED.datumplanecenterx, scannerconfig.datumplanecenterx),
+                datumplanecentery = COALESCE(EXCLUDED.datumplanecentery, scannerconfig.datumplanecentery),
+                datumplanewidth = COALESCE(EXCLUDED.datumplanewidth, scannerconfig.datumplanewidth),
+                datumplaneheight = COALESCE(EXCLUDED.datumplaneheight, scannerconfig.datumplaneheight),
+                datumplaneangle = COALESCE(EXCLUDED.datumplaneangle, scannerconfig.datumplaneangle)
+            """;
 
-    /// <summary>建立掃描器設定資料庫存取。</summary>
-    public ScannerConfigRepository(ThreeDScanDbContext db)
+    private const string SelectSql = """
+            SELECT scannerid, refpatternx, refpatterny, refspherex, refspherey, contentsfolder,
+                   updatedat, updatedby, traceid, expectedballdiameter, diametertolerance, maxdiametererror,
+                   ballcount, datumplaneenabled, datumplanecenterx, datumplanecentery, datumplanewidth, datumplaneheight,
+                   datumplaneangle
+            FROM scannerconfig
+            WHERE scannerid = @scannerId
+            """;
+
+    private readonly IDbConnectionFactory _connectionFactory;
+
+    /// <summary>建立倉儲。</summary>
+    /// <param name="connectionFactory">資料庫連線工廠。</param>
+    public ScannerConfigRepository(IDbConnectionFactory connectionFactory)
     {
-        _db = db;
+        _connectionFactory = connectionFactory;
     }
 
     /// <inheritdoc />
     public async Task<ScannerConfigRecord?> GetAsync(string scannerId, CancellationToken ct = default)
     {
-        var row = await _db.ScannerConfigs
-            .AsNoTracking()
-            .FirstOrDefaultAsync(x => x.ScannerId == scannerId, ct);
-
-        return row is null ? null : Map(row);
+        await using var conn = _connectionFactory.CreateConnection();
+        return await conn.QueryFirstOrDefaultAsync<ScannerConfigRecord>(
+            new CommandDefinition(SelectSql, new { scannerId }, cancellationToken: ct)).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task UpsertAsync(ScannerConfigRecord record, CancellationToken ct = default)
     {
-        var existing = await _db.ScannerConfigs
-            .FirstOrDefaultAsync(x => x.ScannerId == record.ScannerId, ct);
-
-        if (existing is null)
-        {
-            _db.ScannerConfigs.Add(ToEntity(record));
-        }
-        else
-        {
-            existing.RefPatternX = record.RefPatternX;
-            existing.RefPatternY = record.RefPatternY;
-            existing.RefSphereX = record.RefSphereX;
-            existing.RefSphereY = record.RefSphereY;
-            existing.ContentsFolder = record.ContentsFolder;
-            existing.UpdatedAt = record.UpdatedAt;
-            existing.UpdatedBy = record.UpdatedBy;
-            existing.TraceId = record.TraceId;
-            MergeCalibration(existing, record);
-        }
-
-        await _db.SaveChangesAsync(ct);
-    }
-
-    private static ScannerConfigEntity ToEntity(ScannerConfigRecord record)
-    {
-        return new()
-        {
-            ScannerId = record.ScannerId,
-            RefPatternX = record.RefPatternX,
-            RefPatternY = record.RefPatternY,
-            RefSphereX = record.RefSphereX,
-            RefSphereY = record.RefSphereY,
-            ContentsFolder = record.ContentsFolder,
-            UpdatedAt = record.UpdatedAt,
-            UpdatedBy = record.UpdatedBy,
-            TraceId = record.TraceId,
-            ExpectedBallDiameter = record.ExpectedBallDiameter,
-            DiameterTolerance = record.DiameterTolerance,
-            MaxDiameterError = record.MaxDiameterError,
-            BallCount = record.BallCount,
-            DatumPlaneEnabled = record.DatumPlaneEnabled,
-            DatumPlaneCenterX = record.DatumPlaneCenterX,
-            DatumPlaneCenterY = record.DatumPlaneCenterY,
-            DatumPlaneWidth = record.DatumPlaneWidth,
-            DatumPlaneHeight = record.DatumPlaneHeight,
-            DatumPlaneAngle = record.DatumPlaneAngle,
-        };
-    }
-
-    private static void MergeCalibration(ScannerConfigEntity target, ScannerConfigRecord source)
-    {
-        if (source.ExpectedBallDiameter is double d) target.ExpectedBallDiameter = d;
-        if (source.DiameterTolerance is double dt) target.DiameterTolerance = dt;
-        if (source.MaxDiameterError is double mde) target.MaxDiameterError = mde;
-        if (source.BallCount is int bc) target.BallCount = bc;
-        if (source.DatumPlaneEnabled is bool dpe) target.DatumPlaneEnabled = dpe;
-        if (source.DatumPlaneCenterX is double cx) target.DatumPlaneCenterX = cx;
-        if (source.DatumPlaneCenterY is double cy) target.DatumPlaneCenterY = cy;
-        if (source.DatumPlaneWidth is double w) target.DatumPlaneWidth = w;
-        if (source.DatumPlaneHeight is double h) target.DatumPlaneHeight = h;
-        if (source.DatumPlaneAngle is double a) target.DatumPlaneAngle = a;
-    }
-
-    private static ScannerConfigRecord Map(ScannerConfigEntity row)
-    {
-        return new()
-        {
-            ScannerId = row.ScannerId,
-            RefPatternX = row.RefPatternX,
-            RefPatternY = row.RefPatternY,
-            RefSphereX = row.RefSphereX,
-            RefSphereY = row.RefSphereY,
-            ContentsFolder = row.ContentsFolder,
-            UpdatedAt = row.UpdatedAt,
-            UpdatedBy = row.UpdatedBy,
-            TraceId = row.TraceId,
-            ExpectedBallDiameter = row.ExpectedBallDiameter,
-            DiameterTolerance = row.DiameterTolerance,
-            MaxDiameterError = row.MaxDiameterError,
-            BallCount = row.BallCount,
-            DatumPlaneEnabled = row.DatumPlaneEnabled,
-            DatumPlaneCenterX = row.DatumPlaneCenterX,
-            DatumPlaneCenterY = row.DatumPlaneCenterY,
-            DatumPlaneWidth = row.DatumPlaneWidth,
-            DatumPlaneHeight = row.DatumPlaneHeight,
-            DatumPlaneAngle = row.DatumPlaneAngle,
-        };
+        await using var conn = _connectionFactory.CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(UpsertSql, record, cancellationToken: ct)).ConfigureAwait(false);
     }
 }

@@ -24,32 +24,37 @@ ThreeDScan.Api 原本只能在 Windows 執行（`net10.0-windows`＋WPF＋Keyenc
 
 | 元件 | 種類 | 說明 |
 |---|---|---|
-| `threedscan-mssql` | StatefulSet＋Service（ClusterIP 1433） | SQL Server 2022 **Express**，資料放在 PVC（20Gi） |
-| `threedscan-db-init` | Job | 建立 `ThreeDScan` 資料庫，執行 `database/schema-full-deploy.sql` 與 `seed-test-machine.sql`。種子裡的 `D:\3DScan\contents` 會改成 `/data/contents`。腳本可以重複執行 |
+| 資料庫 | 共用 `das` 命名空間的 `das-postgres` | PostgreSQL 17，獨立資料庫與帳號 `threedscan`，連線 `das-postgres.das.svc.cluster.local:5432` |
+| `threedscan-db-init` | Job | 執行 `database/schema-full-deploy.pg.sql` 與 `seed-test-machine.pg.sql`，校正內容根目錄設為 `/data/contents/`。腳本可以重複執行 |
 | `threedscan-api` | Deployment（1 副本、Recreate）＋NodePort **30341** | 資料放在 `/data`（PVC 50Gi），其中 `contents/` 放校正預覽，`export/` 放 PLY、ZIP、GLB |
-| `threedscan-secrets` | Secret（手動建立，不放進 yaml） | `sa-password`、`connection-string` |
+| `threedscan-secrets` | Secret（手動建立，不放進 yaml） | `db-password`、`connection-string` |
 | `threedscan-db-scripts` | ConfigMap（手動建立） | 兩支 SQL 腳本 |
 
 ## 部署步驟
 
 ```bash
 # 1. 建置映像（在 repo 根目錄）
-docker build -f deploy/k3s/Dockerfile -t threedscan-api:linux-1 .
-docker save threedscan-api:linux-1 | gzip > tds-api.tar.gz
+docker build -f deploy/k3s/Dockerfile -t threedscan-api:linux-2 .
+docker save threedscan-api:linux-2 | gzip > tds-api.tar.gz
 
 # 2. 傳到 k3s 主機並匯入（ctr 不能讀 sudo 管線，要先解壓成檔案）
-scp tds-api.tar.gz database/schema-full-deploy.sql database/seed-test-machine.sql deploy/k3s/threedscan.yaml <user>@<k3s>:/tmp/
+scp tds-api.tar.gz database/schema-full-deploy.pg.sql database/seed-test-machine.pg.sql deploy/k3s/threedscan.yaml <user>@<k3s>:/tmp/
 gunzip /tmp/tds-api.tar.gz && sudo k3s ctr -n k8s.io images import /tmp/tds-api.tar
 
-# 3. 第一次部署：建立 Secret（密碼在主機上產生）與 ConfigMap
+# 3. 第一次部署：建立資料庫帳號、Secret（密碼在主機上產生）與 ConfigMap
 sudo k3s kubectl create namespace threedscan
-SA="Tds$(openssl rand -hex 12)!a"
+PW="$(openssl rand -hex 24)"
+sudo k3s kubectl -n das exec -i das-postgres-0 -- psql -U das -d postgres -v ON_ERROR_STOP=1 <<SQL
+CREATE ROLE threedscan LOGIN PASSWORD '$PW';
+CREATE DATABASE threedscan OWNER threedscan;
+REVOKE CONNECT ON DATABASE threedscan FROM PUBLIC;
+SQL
 sudo k3s kubectl -n threedscan create secret generic threedscan-secrets \
-  --from-literal=sa-password="$SA" \
-  --from-literal=connection-string="Server=threedscan-mssql,1433;Database=ThreeDScan;User Id=sa;Password=$SA;TrustServerCertificate=True;Encrypt=False"
-unset SA
+  --from-literal=db-password="$PW" \
+  --from-literal=connection-string="Host=das-postgres.das.svc.cluster.local;Port=5432;Database=threedscan;Username=threedscan;Password=$PW"
+unset PW
 cd /tmp && sudo k3s kubectl -n threedscan create configmap threedscan-db-scripts \
-  --from-file=schema-full-deploy.sql --from-file=seed-test-machine.sql
+  --from-file=schema-full-deploy.pg.sql --from-file=seed-test-machine.pg.sql
 
 # 4. 套用
 sudo k3s kubectl apply -f /tmp/threedscan.yaml
@@ -57,7 +62,14 @@ sudo k3s kubectl apply -f /tmp/threedscan.yaml
 
 **更新版本**：映像拉取政策是 `IfNotPresent`。用原標籤重新匯入後，要執行 `kubectl -n threedscan rollout restart deploy/threedscan-api`；也可以改用新標籤並同步修改 yaml。
 
-**首次啟動**：API 可能比 SQL Server 先就緒，連線失敗會重啟一次，屬正常現象。
+**首次啟動**：API 可能比初始化 Job 先就緒，連線失敗會重啟，屬正常現象。
+
+**從 SQL Server 版升級**：
+- 舊的 `threedscan-secrets`、`threedscan-db-scripts` 和 `threedscan-db-init` Job 內容不同，要先刪除，再照步驟 3、4 重建。
+- `kubectl apply` 不會刪除舊的 `threedscan-mssql`（StatefulSet、Service、PVC）。確認資料已搬移、不需要退回後，再手動刪除。
+- 兩種資料庫的資料不會自動搬移。
+
+**Windows 主機連線**：透過 NodePort `192.168.14.120:30432`（`appsettings.json` 的預設主機），以環境變數 `ConnectionStrings__ThreeDScan` 提供完整連線字串（含密碼），不要把密碼寫進 `appsettings.json`。API 與 WPF 都會讀這個變數。
 
 ## 設定
 
@@ -73,6 +85,7 @@ callback 主機白名單存在資料庫的 SystemConfig `CallbackAllowedHosts`�
 
 ## 已知事項
 
+- **查詢區分大小寫**：PostgreSQL 比對字串會分大小寫，`jobId`、`scannerId` 要與寫入時一致。
 - **IdP 連線**：身分驗證預設開啟，`Authority` 是 `https://idpapi.csbcnet.com.tw`。2026-12-11 實測時，k3s 主機（192.168.14.120）把 IdP 解析成 192.168.12.120，但 HTTPS 連線逾時，所以真正的 JWT 驗不過。要請網管開通 192.168.14.120 到 IdP 443 埠的連線，或者在測試期暫時關閉驗證。
 - **線掃描前置設定**：種子只寫入兩點桌面校正的佔位值，ROI 是空的，所以 `line/start` 會回 `CAL_CFG_001`（請先設定 ROI）。請用 `POST /api/scanners/{id}/roi` 設定。
 - `appsettings.json` 內含 IdP 的 ClientSecret，這個檔案會打包進映像，所以映像不要推到公開的 registry。

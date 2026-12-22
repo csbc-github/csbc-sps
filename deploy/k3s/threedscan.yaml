@@ -1,93 +1,20 @@
 # ThreeDScan（3D 掃描 API）— k3s 部署
 #
 # 前置（見同目錄 README.md）：
-#   1. 匯入映像 threedscan-api:linux-1（imagePullPolicy: IfNotPresent）
-#   2. 建 Secret threedscan-secrets（sa-password、connection-string）——機密不放在本檔
-#   3. 建 ConfigMap threedscan-db-scripts（database/schema-full-deploy.sql、seed-test-machine.sql）
+#   1. 匯入映像 threedscan-api:linux-2（imagePullPolicy: IfNotPresent）
+#   2. 建 Secret threedscan-secrets（db-password、connection-string）——機密不放在本檔
+#   3. 建 ConfigMap threedscan-db-scripts（database/schema-full-deploy.pg.sql、seed-test-machine.pg.sql）
 #
 # 元件：
-#   threedscan-mssql   SQL Server 2022 Express（StatefulSet，資料 20Gi）
-#   threedscan-db-init 建庫＋套 schema＋種子（Job，可重複執行）
+#   （資料庫）         共用 das namespace 的 das-postgres（PostgreSQL 17），獨立資料庫與帳號 threedscan
+#   threedscan-db-init 套 schema＋種子（Job，可重複執行）
 #   threedscan-api     ThreeDScan.Api Linux 版（Deployment，/data 50Gi，NodePort 30341）
 apiVersion: v1
 kind: Namespace
 metadata:
   name: threedscan
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: threedscan-mssql
-  namespace: threedscan
-spec:
-  selector:
-    app: threedscan-mssql
-  ports:
-    - name: tds
-      port: 1433
-      targetPort: 1433
----
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: threedscan-mssql
-  namespace: threedscan
-spec:
-  serviceName: threedscan-mssql
-  replicas: 1
-  selector:
-    matchLabels:
-      app: threedscan-mssql
-  template:
-    metadata:
-      labels:
-        app: threedscan-mssql
-    spec:
-      securityContext:
-        fsGroup: 10001
-      containers:
-        - name: mssql
-          image: mcr.microsoft.com/mssql/server:2022-latest
-          imagePullPolicy: IfNotPresent
-          env:
-            - name: ACCEPT_EULA
-              value: "Y"
-            - name: MSSQL_PID
-              value: Express          # 免費可用於正式環境（單庫 10 GB 上限；掃描檔案放 API 的 /data，不進庫）
-            - name: MSSQL_SA_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: threedscan-secrets
-                  key: sa-password
-            - name: TZ
-              value: Asia/Taipei
-          ports:
-            - containerPort: 1433
-          resources:
-            requests:
-              memory: 2Gi
-              cpu: 250m
-            limits:
-              memory: 4Gi
-          readinessProbe:
-            tcpSocket:
-              port: 1433
-            initialDelaySeconds: 15
-            periodSeconds: 10
-          volumeMounts:
-            - name: data
-              mountPath: /var/opt/mssql
-  volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        resources:
-          requests:
-            storage: 20Gi
----
-# 建庫＋schema＋種子。腳本皆可重複執行（IF OBJECT_ID … IS NULL／MERGE）。
-# 種子的 Windows 路徑 D:\3DScan\contents 換成容器路徑 /data/contents。
+# 建表＋種子（腳本皆可重複執行）。資料庫與 threedscan 帳號先手動建好（README 步驟 3）。
 # 重跑：kubectl -n threedscan delete job threedscan-db-init && kubectl apply -f threedscan.yaml
 apiVersion: batch/v1
 kind: Job
@@ -101,25 +28,23 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: db-init
-          image: mcr.microsoft.com/mssql/server:2022-latest
+          image: postgres:17
           imagePullPolicy: IfNotPresent
           env:
-            - name: SA_PASSWORD
+            - {name: PGHOST, value: das-postgres.das.svc.cluster.local}
+            - {name: PGPORT, value: "5432"}
+            - {name: PGDATABASE, value: threedscan}
+            - {name: PGUSER, value: threedscan}
+            - name: PGPASSWORD
               valueFrom:
-                secretKeyRef:
-                  name: threedscan-secrets
-                  key: sa-password
+                secretKeyRef: {name: threedscan-secrets, key: db-password}
           command: ["/bin/bash", "-c"]
           args:
             - |
               set -e
-              Q() { /opt/mssql-tools18/bin/sqlcmd -C -b -S threedscan-mssql,1433 -U sa -P "$SA_PASSWORD" "$@"; }
-              for i in $(seq 1 60); do Q -Q "SELECT 1" >/dev/null 2>&1 && break; echo "等待 SQL Server…"; sleep 5; done
-              Q -Q "IF DB_ID('ThreeDScan') IS NULL CREATE DATABASE ThreeDScan"
-              Q -d ThreeDScan -i /scripts/schema-full-deploy.sql
-              sed -e 's#D:\\3DScan\\contents\\#/data/contents/#g' -e 's#D:\\3DScan\\contents#/data/contents#g' \
-                  /scripts/seed-test-machine.sql > /tmp/seed.sql
-              Q -d ThreeDScan -i /tmp/seed.sql
+              for i in $(seq 1 60); do pg_isready -q && break; echo "等待 PostgreSQL…"; sleep 5; done
+              psql -v ON_ERROR_STOP=1 -f /scripts/schema-full-deploy.pg.sql
+              psql -v ON_ERROR_STOP=1 -v contents_root=/data/contents/ -f /scripts/seed-test-machine.pg.sql
               echo "資料庫初始化完成"
           volumeMounts:
             - name: scripts
@@ -161,7 +86,7 @@ spec:
         fsGroup: 1654               # 映像內 app 使用者
       containers:
         - name: api
-          image: threedscan-api:linux-1
+          image: threedscan-api:linux-2
           imagePullPolicy: IfNotPresent
           env:
             - name: ConnectionStrings__ThreeDScan
