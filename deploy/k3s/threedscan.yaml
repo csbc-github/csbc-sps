@@ -6,7 +6,8 @@
 #   3. 建 ConfigMap threedscan-db-scripts（database/schema-full-deploy.pg.sql、seed-test-machine.pg.sql）
 #
 # 元件：
-#   （資料庫）         共用 das namespace 的 das-postgres（PostgreSQL 17），獨立資料庫與帳號 threedscan
+#   （資料庫）         共用 das namespace 的 das-postgres（PostgreSQL 17），資料庫 threedscan_k3s
+#                      （不可與現場主機共用 threedscan：API 啟動時會把庫內未完成任務全部標為失敗）
 #   threedscan-db-init 套 schema＋種子（Job，可重複執行）
 #   threedscan-api     ThreeDScan.Api Linux 版（Deployment，/data 50Gi，NodePort 30341）
 apiVersion: v1
@@ -33,7 +34,7 @@ spec:
           env:
             - {name: PGHOST, value: das-postgres.das.svc.cluster.local}
             - {name: PGPORT, value: "5432"}
-            - {name: PGDATABASE, value: threedscan}
+            - {name: PGDATABASE, value: threedscan_k3s}
             - {name: PGUSER, value: threedscan}
             - name: PGPASSWORD
               valueFrom:

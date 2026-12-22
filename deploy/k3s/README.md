@@ -24,7 +24,7 @@ ThreeDScan.Api 原本只能在 Windows 執行（`net10.0-windows`＋WPF＋Keyenc
 
 | 元件 | 種類 | 說明 |
 |---|---|---|
-| 資料庫 | 共用 `das` 命名空間的 `das-postgres` | PostgreSQL 17，獨立資料庫與帳號 `threedscan`，連線 `das-postgres.das.svc.cluster.local:5432` |
+| 資料庫 | 共用 `das` 命名空間的 `das-postgres` | PostgreSQL 17，帳號 `threedscan`，資料庫 `threedscan_k3s`，連線 `das-postgres.das.svc.cluster.local:5432` |
 | `threedscan-db-init` | Job | 執行 `database/schema-full-deploy.pg.sql` 與 `seed-test-machine.pg.sql`，校正內容根目錄設為 `/data/contents/`。腳本可以重複執行 |
 | `threedscan-api` | Deployment（1 副本、Recreate）＋NodePort **30341** | 資料放在 `/data`（PVC 50Gi），其中 `contents/` 放校正預覽，`export/` 放 PLY、ZIP、GLB |
 | `threedscan-secrets` | Secret（手動建立，不放進 yaml） | `db-password`、`connection-string` |
@@ -47,14 +47,19 @@ PW="$(openssl rand -hex 24)"
 sudo k3s kubectl -n das exec -i das-postgres-0 -- psql -U das -d postgres -v ON_ERROR_STOP=1 <<SQL
 CREATE ROLE threedscan LOGIN PASSWORD '$PW';
 CREATE DATABASE threedscan OWNER threedscan;
-REVOKE CONNECT ON DATABASE threedscan FROM PUBLIC;
+CREATE DATABASE threedscan_k3s OWNER threedscan;
+REVOKE CONNECT ON DATABASE threedscan, threedscan_k3s FROM PUBLIC;
 SQL
 sudo k3s kubectl -n threedscan create secret generic threedscan-secrets \
   --from-literal=db-password="$PW" \
-  --from-literal=connection-string="Host=das-postgres.das.svc.cluster.local;Port=5432;Database=threedscan;Username=threedscan;Password=$PW"
+  --from-literal=connection-string="Host=das-postgres.das.svc.cluster.local;Port=5432;Database=threedscan_k3s;Username=threedscan;Password=$PW"
 unset PW
 cd /tmp && sudo k3s kubectl -n threedscan create configmap threedscan-db-scripts \
   --from-file=schema-full-deploy.pg.sql --from-file=seed-test-machine.pg.sql
+
+# 現場主機用的 threedscan 庫：這裡只建表，資料用 tools/ThreeDScan.DbMigrate 搬入（或執行種子腳本）
+sudo k3s kubectl -n das exec -i das-postgres-0 -- psql -U das -d threedscan -v ON_ERROR_STOP=1 \
+  -c 'SET ROLE threedscan' -f - < /tmp/schema-full-deploy.pg.sql
 
 # 4. 套用
 sudo k3s kubectl apply -f /tmp/threedscan.yaml
@@ -67,7 +72,9 @@ sudo k3s kubectl apply -f /tmp/threedscan.yaml
 **從 SQL Server 版升級**：
 - 舊的 `threedscan-secrets`、`threedscan-db-scripts` 和 `threedscan-db-init` Job 內容不同，要先刪除，再照步驟 3、4 重建。
 - `kubectl apply` 不會刪除舊的 `threedscan-mssql`（StatefulSet、Service、PVC）。確認資料已搬移、不需要退回後，再手動刪除。
-- 兩種資料庫的資料不會自動搬移。
+- 資料不會自動搬移，請用 [`tools/ThreeDScan.DbMigrate`](../../tools/ThreeDScan.DbMigrate/README.md)，並在新版 API 第一次啟動前執行。
+
+**一個資料庫只能給一套 API 使用**：API 啟動時會把庫內所有未完成任務標為 `SERVICE_RESTARTED`，callback 也會重複發送。因此現場主機用 `threedscan`，k3s 上的 API 用 `threedscan_k3s`。WPF 不受此限，連現場的 `threedscan`。
 
 **Windows 主機連線**：透過 NodePort `192.168.14.120:30432`（`appsettings.json` 的預設主機），以環境變數 `ConnectionStrings__ThreeDScan` 提供完整連線字串（含密碼），不要把密碼寫進 `appsettings.json`。API 與 WPF 都會讀這個變數。
 

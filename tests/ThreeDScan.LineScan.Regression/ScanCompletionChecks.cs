@@ -226,12 +226,16 @@ internal static class ScanCompletionChecks
                 && payload.GetProperty("status").GetString() == status && payload.GetProperty("traceId").GetString() == document.TraceId,
                 "durable callback preserves the task, status and trace JSON contract");
             Program.Check(status == "Completed"
-                ? payload.GetProperty("result").GetProperty("detectedCount").GetInt32() == 1 && payload.GetProperty("error").ValueKind == JsonValueKind.Null
-                : payload.GetProperty("result").ValueKind == JsonValueKind.Null && (status != "Failed"
+                ? payload.GetProperty("result").GetProperty("detectedCount").GetInt32() == 1 && IsAbsentOrNull(payload, "error")
+                : IsAbsentOrNull(payload, "result") && (status != "Failed"
                     || payload.GetProperty("error").GetProperty("message").GetString() == error),
                 "durable callback preserves the result and error JSON contract");
         }
     }
+
+    // DasApiJson 省略 null 欄位；規格的 object|null 以「缺少」或「null」表示皆可。
+    static bool IsAbsentOrNull(JsonElement payload, string name) =>
+        !payload.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null;
 
     sealed class CallbackHandler(bool firstAttemptFails) : HttpMessageHandler
     {

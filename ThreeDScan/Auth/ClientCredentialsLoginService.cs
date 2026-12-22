@@ -144,7 +144,7 @@ public sealed class ClientCredentialsLoginService : IAccessTokenSource, IDisposa
     }
 
     /// <summary>
-    /// 為 token 請求補上 <c>Authorization: Basic</c>，並攔存回應內容。
+    /// 將 token 請求改為只用 <c>Authorization: Basic</c> 認證，並攔存回應內容。
     /// </summary>
     private sealed class BasicAuthTokenHandler : DelegatingHandler
     {
@@ -168,7 +168,11 @@ public sealed class ClientCredentialsLoginService : IAccessTokenSource, IDisposa
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Basic", _basicCredentials);
+            // 只處理 token 請求；discovery／JWKS 的 GET 不需要帶帳密。
+            if (request.Method == HttpMethod.Post && request.Content is not null)
+            {
+                await UseBasicOnlyAsync(request, cancellationToken).ConfigureAwait(false);
+            }
 
             var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
@@ -184,6 +188,23 @@ public sealed class ClientCredentialsLoginService : IAccessTokenSource, IDisposa
             var mediaType = response.Content.Headers.ContentType?.MediaType ?? "application/json";
             response.Content = new StringContent(body, System.Text.Encoding.UTF8, mediaType);
             return response;
+        }
+
+        /// <summary>
+        /// DAS provider 固定把 client_id／client_secret 放在 body；IdP 只允許一種認證方式，
+        /// 兩者並存會回 400 invalid_request，因此移除 body 的帳密，只留 Basic。
+        /// </summary>
+        private async Task UseBasicOnlyAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var form = await request.Content!.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var kept = form.Split('&', StringSplitOptions.RemoveEmptyEntries)
+                .Where(pair => !pair.StartsWith("client_id=", StringComparison.Ordinal)
+                    && !pair.StartsWith("client_secret=", StringComparison.Ordinal));
+            request.Content = new StringContent(
+                string.Join('&', kept),
+                System.Text.Encoding.UTF8,
+                "application/x-www-form-urlencoded");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Basic", _basicCredentials);
         }
 
         private void ReadTokenResponse(string body)
