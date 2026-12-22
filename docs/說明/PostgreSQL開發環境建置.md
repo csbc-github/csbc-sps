@@ -56,6 +56,16 @@ $env:ConnectionStrings__ThreeDScan = 'Host=localhost;Port=5432;Database=threedsc
 > - 開發時**不要連正式庫 `threedscan`**：API 一啟動，就會把庫內所有未完成的任務標成失敗。
 > - 密碼不要寫進 `appsettings.json`。
 
+### IdP secret
+
+`appsettings.json` 的 `Authentication:ClientSecret` 是空的，repo 不存放機密。需要測試 WPF 登入或 API callback 換票時，向專案負責人取得後設定環境變數：
+
+```powershell
+$env:Authentication__ClientSecret = '<向專案負責人取得>'
+```
+
+沒設定時，WPF 的 Client Credentials 登入會提示「請設定 Authentication:ClientSecret」，API 的 callback 不帶 Bearer。
+
 ## 3. 確認可以執行
 
 ```powershell

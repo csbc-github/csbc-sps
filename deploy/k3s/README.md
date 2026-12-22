@@ -27,7 +27,7 @@ ThreeDScan.Api 原本只能在 Windows 執行（`net10.0-windows`＋WPF＋Keyenc
 | 資料庫 | 共用 `das` 命名空間的 `das-postgres` | PostgreSQL 17，帳號 `threedscan`，資料庫 `threedscan_k3s`，連線 `das-postgres.das.svc.cluster.local:5432` |
 | `threedscan-db-init` | Job | 執行 `database/schema-full-deploy.pg.sql` 與 `seed-test-machine.pg.sql`，校正內容根目錄設為 `/data/contents/`。腳本可以重複執行 |
 | `threedscan-api` | Deployment（1 副本、Recreate）＋NodePort **30341** | 資料放在 `/data`（PVC 50Gi），其中 `contents/` 放校正預覽，`export/` 放 PLY、ZIP、GLB |
-| `threedscan-secrets` | Secret（手動建立，不放進 yaml） | `db-password`、`connection-string` |
+| `threedscan-secrets` | Secret（手動建立，不放進 yaml） | `db-password`、`connection-string`、`idp-client-secret`（IdP 的 ClientSecret） |
 | `threedscan-db-scripts` | ConfigMap（手動建立） | 兩支 SQL 腳本 |
 
 ## 部署步驟
@@ -44,6 +44,7 @@ gunzip /tmp/tds-api.tar.gz && sudo k3s ctr -n k8s.io images import /tmp/tds-api.
 # 3. 第一次部署：建立資料庫帳號、Secret（密碼在主機上產生）與 ConfigMap
 sudo k3s kubectl create namespace threedscan
 PW="$(openssl rand -hex 24)"
+read -rsp "IdP ClientSecret: " IDP_SECRET; echo   # 向 IdP 管理者取得
 sudo k3s kubectl -n das exec -i das-postgres-0 -- psql -U das -d postgres -v ON_ERROR_STOP=1 <<SQL
 CREATE ROLE threedscan LOGIN PASSWORD '$PW';
 CREATE DATABASE threedscan OWNER threedscan;
@@ -52,8 +53,9 @@ REVOKE CONNECT ON DATABASE threedscan, threedscan_k3s FROM PUBLIC;
 SQL
 sudo k3s kubectl -n threedscan create secret generic threedscan-secrets \
   --from-literal=db-password="$PW" \
-  --from-literal=connection-string="Host=das-postgres.das.svc.cluster.local;Port=5432;Database=threedscan_k3s;Username=threedscan;Password=$PW"
-unset PW
+  --from-literal=connection-string="Host=das-postgres.das.svc.cluster.local;Port=5432;Database=threedscan_k3s;Username=threedscan;Password=$PW" \
+  --from-literal=idp-client-secret="$IDP_SECRET"
+unset PW IDP_SECRET
 cd /tmp && sudo k3s kubectl -n threedscan create configmap threedscan-db-scripts \
   --from-file=schema-full-deploy.pg.sql --from-file=seed-test-machine.pg.sql
 
@@ -76,7 +78,7 @@ sudo k3s kubectl apply -f /tmp/threedscan.yaml
 
 **一個資料庫只能給一套 API 使用**：API 啟動時會把庫內所有未完成任務標為 `SERVICE_RESTARTED`，callback 也會重複發送。因此現場主機用 `threedscan`，k3s 上的 API 用 `threedscan_k3s`。WPF 不受此限，連現場的 `threedscan`。
 
-**Windows 主機連線**：透過 NodePort `192.168.14.120:30432`（`appsettings.json` 的預設主機），以環境變數 `ConnectionStrings__ThreeDScan` 提供完整連線字串（含密碼），不要把密碼寫進 `appsettings.json`。API 與 WPF 都會讀這個變數。
+**Windows 主機連線**：透過 NodePort `192.168.14.120:30432`（`appsettings.json` 的預設主機），以環境變數 `ConnectionStrings__ThreeDScan` 提供完整連線字串（含密碼），不要把密碼寫進 `appsettings.json`。API 與 WPF 都會讀這個變數。IdP 的 ClientSecret 同樣以環境變數 `Authentication__ClientSecret` 提供；API 沒設時，callback 不會帶 Bearer。
 
 ## 設定
 
@@ -95,4 +97,4 @@ callback 主機白名單存在資料庫的 SystemConfig `CallbackAllowedHosts`�
 - **查詢區分大小寫**：PostgreSQL 比對字串會分大小寫，`jobId`、`scannerId` 要與寫入時一致。
 - **IdP 連線**：身分驗證預設開啟，`Authority` 是 `https://idpapi.csbcnet.com.tw`。2026-12-11 實測時，k3s 主機（192.168.14.120）把 IdP 解析成 192.168.12.120，但 HTTPS 連線逾時，所以真正的 JWT 驗不過。要請網管開通 192.168.14.120 到 IdP 443 埠的連線，或者在測試期暫時關閉驗證。
 - **線掃描前置設定**：種子只寫入兩點桌面校正的佔位值，ROI 是空的，所以 `line/start` 會回 `CAL_CFG_001`（請先設定 ROI）。請用 `POST /api/scanners/{id}/roi` 設定。
-- `appsettings.json` 內含 IdP 的 ClientSecret，這個檔案會打包進映像，所以映像不要推到公開的 registry。
+- `appsettings.json` 會打包進映像，不要在裡面填 IdP 的 ClientSecret 或資料庫密碼。

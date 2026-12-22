@@ -2,7 +2,7 @@
 #
 # 前置（見同目錄 README.md）：
 #   1. 匯入映像 threedscan-api:linux-2（imagePullPolicy: IfNotPresent）
-#   2. 建 Secret threedscan-secrets（db-password、connection-string）——機密不放在本檔
+#   2. 建 Secret threedscan-secrets（db-password、connection-string、idp-client-secret）——機密不放在本檔
 #   3. 建 ConfigMap threedscan-db-scripts（database/schema-full-deploy.pg.sql、seed-test-machine.pg.sql）
 #
 # 元件：
@@ -100,13 +100,18 @@ spec:
                 secretKeyRef:
                   name: threedscan-secrets
                   key: connection-string
+            - name: Authentication__ClientSecret
+              valueFrom:
+                secretKeyRef:
+                  name: threedscan-secrets
+                  key: idp-client-secret
             - name: Storage__ContentsRoot
               value: /data/contents
             - name: Storage__ExportRoot
               value: /data/export
             - name: TZ
               value: Asia/Taipei
-            # 身分驗證沿用 appsettings.json（Enabled=true，Authority=甲方 IdP）。
+            # 身分驗證其餘設定沿用 appsettings.json（Enabled=true，Authority=甲方 IdP）。
             # 需暫時關閉（僅限測試）：加 Authentication__Enabled=false
           ports:
             - containerPort: 8080

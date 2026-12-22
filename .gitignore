@@ -61,3 +61,6 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+
+## 機密（IdP 憑證說明）
+docs/idp.txt
