@@ -78,7 +78,7 @@ sudo k3s kubectl apply -f /tmp/threedscan.yaml
 
 **一個資料庫只能給一套 API 使用**：API 啟動時會把庫內所有未完成任務標為 `SERVICE_RESTARTED`，callback 也會重複發送。因此現場主機用 `threedscan`，k3s 上的 API 用 `threedscan_k3s`。WPF 不受此限，連現場的 `threedscan`。
 
-**Windows 主機連線**：透過 NodePort `192.168.14.120:30432`（`appsettings.json` 的預設主機），以環境變數 `ConnectionStrings__ThreeDScan` 提供完整連線字串（含密碼），不要把密碼寫進 `appsettings.json`。API 與 WPF 都會讀這個變數。IdP 的 ClientSecret 同樣以環境變數 `Authentication__ClientSecret` 提供；API 沒設時，callback 不會帶 Bearer。
+**Windows 主機連線**：透過 NodePort `192.168.14.120:30432`（`appsettings.json` 的預設主機），以環境變數 `ConnectionStrings__ThreeDScan` 提供完整連線字串（含密碼），不要把密碼寫進 `appsettings.json`。API 與 WPF 都會讀這個變數。IdP 的 ClientSecret 同樣以環境變數 `Authentication__ClientSecret` 提供；身分驗證啟用時若沒設，API 啟動會記錄錯誤，callback 全部失敗。
 
 ## 設定
 

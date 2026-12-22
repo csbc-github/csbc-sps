@@ -3,7 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             xmlns:lj3d="clr-namespace:ThreeDScan.Lj3DViewHost;assembly=ThreeDScan.Lj3DViewHost"
              mc:Ignorable="d"
              d:DesignHeight="500" d:DesignWidth="1000"
              Background="{StaticResource BackgroundBrush}">
@@ -74,7 +73,9 @@
                 Background="{StaticResource SurfaceBrush}"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
             <Grid>
-                <lj3d:Lj3DViewportHost x:Name="Lj3DHost"/>
+                <!-- Lj3DViewportHost 收到第一筆結果才建立（見 code-behind） -->
+                <ContentControl x:Name="ViewportSlot" Focusable="False"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                 <TextBlock Text="{Binding ViewportStatus}"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"

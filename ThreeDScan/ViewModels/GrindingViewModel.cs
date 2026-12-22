@@ -172,7 +172,11 @@ public class GrindingViewModel : ViewModelBase
             return;
         }
 
-        Directory.CreateDirectory(dir);
+        if (!MonitorFolder.TryEnsure(dir, out _))
+        {
+            return;
+        }
+
         _watch = new FileSystemWatcher(dir, ScanMonitorPaths.HoleBoundaryFileName)
         {
             NotifyFilter = NotifyFilters.LastWrite

@@ -56,15 +56,19 @@ $env:ConnectionStrings__ThreeDScan = 'Host=localhost;Port=5432;Database=threedsc
 > - 開發時**不要連正式庫 `threedscan`**：API 一啟動，就會把庫內所有未完成的任務標成失敗。
 > - 密碼不要寫進 `appsettings.json`。
 
-### IdP secret
+### IdP secret 與掃描資料夾（執行 WPF 必須設定）
 
-`appsettings.json` 的 `Authentication:ClientSecret` 是空的，repo 不存放機密。需要測試 WPF 登入或 API callback 換票時，向專案負責人取得後設定環境變數：
+Debug 建置的 WPF 啟動時會自動登入 IdP。repo 不存放 secret，第一次執行前先向專案負責人取得；`Storage:ContentsRoot` 預設是另一台電腦的路徑，也要改成自己電腦可寫入的資料夾。在專案根目錄設定一次：
 
 ```powershell
-$env:Authentication__ClientSecret = '<向專案負責人取得>'
+dotnet user-secrets set "Authentication:ClientSecret" "<向專案負責人取得>" --project ThreeDScan
+dotnet user-secrets set "Storage:ContentsRoot" "D:\ThreeDScan\contents" --project ThreeDScan
 ```
 
-沒設定時，WPF 的 Client Credentials 登入會提示「請設定 Authentication:ClientSecret」，API 的 callback 不帶 Bearer。
+- 值存在自己的使用者目錄，不會進 git；WPF 與 API 共用同一份，不必設兩次。
+- 沒設定時，WPF 會跳出「請設定 Authentication:ClientSecret」並結束。不測登入可把 `ThreeDScan/appsettings.Development.json` 的 `Authentication:Enabled` 改成 `false`（不要 commit）。
+- 資料庫連線也可以用同樣方式設定，鍵名是 `ConnectionStrings:ThreeDScan`。環境變數有設定時，以環境變數為準。
+- user-secrets 只在開發時有效（WPF 的 Debug 建置、API 的 Development 環境）。正式主機用環境變數 `Authentication__ClientSecret`；API 啟用身分驗證但沒設時，callback 全部失敗並記錄錯誤。
 
 ## 3. 確認可以執行
 

@@ -18,7 +18,7 @@ namespace ThreeDScan.Api.Services;
 /// 終態任務 POST callbackUrl。本體為指南 <see cref="TaskResultData"/> 五欄（與 GET /api/tasks/&#123;taskId&#125;/result 相同）。
 /// </summary>
 /// <remarks>對應 Hank <c>Scan3D.Service.CallbackWorker</c>；序列化對齊 <see cref="DasApiJson"/>。</remarks>
-/// <remarks>憑證已設定但換不到 token 時當次失敗並重試，不帶空 Authorization 送出。</remarks>
+/// <remarks>啟用身分驗證或憑證已設定，但換不到 token 時當次失敗並重試，不帶空 Authorization 送出。</remarks>
 public sealed class ScanCallbackWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopes;
@@ -55,6 +55,12 @@ public sealed class ScanCallbackWorker : BackgroundService
         if (!_settings.Mode.Equals("Enabled", StringComparison.OrdinalIgnoreCase))
         {
             return;
+        }
+
+        if (TokenRequired() && !CredentialsComplete())
+        {
+            _logger.LogError(
+                "身分驗證已啟用，但缺少 IdP 憑證，callback 都會失敗。請設定 Authentication:ClientSecret（環境變數 Authentication__ClientSecret）。");
         }
 
         while (!stoppingToken.IsCancellationRequested)
@@ -167,6 +173,11 @@ public sealed class ScanCallbackWorker : BackgroundService
 
             if (TokenRequired())
             {
+                if (!CredentialsComplete())
+                {
+                    throw new InvalidOperationException("未設定 Authentication:ClientSecret 等 IdP 憑證，無法送出 callback。");
+                }
+
                 var token = await _tokens.GetAccessTokenAsync(timeout.Token).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(token))
                 {
@@ -203,8 +214,11 @@ public sealed class ScanCallbackWorker : BackgroundService
         }, stoppingToken).ConfigureAwait(false);
     }
 
-    /// <summary>IdP 憑證齊全時必須帶 Bearer。</summary>
-    private bool TokenRequired()
+    /// <summary>啟用身分驗證，或 IdP 憑證齊全時，必須帶 Bearer。</summary>
+    private bool TokenRequired() => _auth.Enabled || CredentialsComplete();
+
+    /// <summary>換 token 所需的 IdP 設定是否齊全。</summary>
+    private bool CredentialsComplete()
     {
         return !string.IsNullOrWhiteSpace(_auth.Authority)
             && !string.IsNullOrWhiteSpace(_auth.ClientId)

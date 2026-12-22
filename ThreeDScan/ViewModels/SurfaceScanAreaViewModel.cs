@@ -367,7 +367,11 @@ public class SurfaceScanAreaViewModel : ViewModelBase
             return;
         }
 
-        Directory.CreateDirectory(dir);
+        if (!MonitorFolder.TryEnsure(dir, out _))
+        {
+            return;
+        }
+
         _glbWatch = new FileSystemWatcher(dir, ScanMonitorPaths.PointerFileNameForArea(_machineArea))
         {
             NotifyFilter = NotifyFilters.LastWrite

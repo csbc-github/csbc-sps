@@ -1,6 +1,9 @@
+using System.IO;
 using System.Windows;
 using Microsoft.Extensions.Configuration;
 using ThreeDScan.Auth;
+using ThreeDScan.Domain.Models;
+using ThreeDScan.Services;
 using ThreeDScan.Views;
 
 namespace ThreeDScan;
@@ -44,9 +47,30 @@ public partial class App : System.Windows.Application
             }
         }
 
+        WarnIfMonitorFolderUnavailable(config);
+
         var main = new MainWindow();
         MainWindow = main;
         main.Show();
+    }
+
+    /// <summary>監看資料夾無法使用時提示一次；主視窗照常開啟，只是不會自動顯示掃描結果。</summary>
+    private static void WarnIfMonitorFolderUnavailable(IConfiguration config)
+    {
+        var contentsRoot = config["Storage:ContentsRoot"];
+        if (string.IsNullOrWhiteSpace(contentsRoot))
+            return;
+
+        var folder = Path.Combine(contentsRoot, ScanMonitorPaths.DirectoryName);
+        if (MonitorFolder.TryEnsure(folder, out var error))
+            return;
+
+        MessageBox.Show(
+            $"無法使用掃描內容資料夾，畫面不會自動顯示掃描結果：\n{folder}\n\n{error}\n\n" +
+            "請把 Storage:ContentsRoot 設為這台電腦可寫入的路徑，並與 API 相同。",
+            "掃描內容資料夾",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
     }
 
     /// <summary>Client Credentials 全自動換票；失敗時提示並回 <c>false</c>。</summary>

@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <PlatformTarget>x64</PlatformTarget>
     <UseWPF>true</UseWPF>
+    <!-- 開發用機密（IdP secret、資料庫連線）放在 user-secrets，WPF 與 Api 共用同一份。 -->
+    <UserSecretsId>csbc-sps-threedscan</UserSecretsId>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 

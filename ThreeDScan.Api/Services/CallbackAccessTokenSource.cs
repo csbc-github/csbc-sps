@@ -27,7 +27,7 @@ public sealed class CallbackAccessTokenSource
         _logger = logger;
     }
 
-    /// <summary>憑證不齊時回 null，callback 就不帶 Authorization。</summary>
+    /// <summary>憑證不齊或換票失敗時回 null，由呼叫端決定是否送出。</summary>
     public async Task<string?> GetAccessTokenAsync(CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(_options.Authority)
